@@ -1,5 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HUNTER_LABEL, HUNTER_STEP_TIMEOUT_MS, createHunterInstaller, spawnBounded, type HunterRun } from "../../src/history/launchd.js";
@@ -119,6 +121,32 @@ describe("hunter launchd kurucusu", () => {
     const ok = await spawnBounded("/bin/sh", ["-c", "echo merhaba; exit 3"], { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 10_000 });
     expect(ok).toMatchObject({ code: 3, timedOut: false, stdout: "merhaba\n" });
   });
+
+  // K1 + Codex P2 (değişiklik isteği): approver iptali vlad'ın süreç grubunu öldürür; spawnBounded'ın ayrı (detached) grubu yetim kalmamalı.
+  // Ara node süreci = vlad; SIGTERM/SIGINT alınca etkin alt grubu öldürüp çıkmalı. Gerçek süreçler yalnız geçici dizinde (sh + sleep).
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    it(`gerçek çalıştırıcı: ara süreç ${sig} alınca ayrı gruptaki torun da ölür, ara süreç çıkar`, async () => {
+      const pidFile = join(tmp, "torun.pid");
+      const script = join(tmp, "ara.mjs");
+      const mod = pathToFileURL(join(import.meta.dirname, "..", "..", "dist", "history", "launchd.js")).href;
+      writeFileSync(script, `const { spawnBounded } = await import(${JSON.stringify(mod)});
+await spawnBounded("/bin/sh", ["-c", "sleep 30 & echo $! > " + JSON.stringify(${JSON.stringify(pidFile)}) + "; wait"], { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 60000 });
+process.exit(0);
+`);
+      const ara = spawn(process.execPath, [script], { stdio: "ignore", env: { PATH: "/usr/bin:/bin" } });
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((res) => ara.on("exit", (code, signal) => res({ code, signal })));
+      for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((res) => setTimeout(res, 50));
+      const pid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(pid).toBeGreaterThan(0);
+      ara.kill(sig);
+      const r = await Promise.race([exited, new Promise<"asılı">((res) => setTimeout(() => res("asılı"), 8000))]);
+      expect(r, "ara süreç sinyalden sonra çıkmalı").not.toBe("asılı");
+      let alive = true;
+      for (let i = 0; i < 50 && alive; i++) { try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; } }
+      if (alive) { try { process.kill(pid, "SIGKILL"); } catch { /* yok */ } } // test sızıntı bırakmasın
+      expect(alive, "torun yetim kalmamalı").toBe(false);
+    }, 20_000);
+  }
 
   it("cargo zaman aşımı açıkça raporlanır", async () => {
     const run: HunterRun = async () => ({ code: null, stdout: "", stderr: "", timedOut: true });

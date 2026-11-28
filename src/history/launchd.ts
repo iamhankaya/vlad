@@ -21,6 +21,7 @@ export const HUNTER_STEP_TIMEOUT_MS = { cargo: 35 * 60_000, index: 20 * 60_000, 
 const OUTPUT_TAIL = 2000;
 /** hunter `NoIndex` hatası: metin "dizin yok: …", `--json` kodu `no_index` (hunter src/error.rs). */
 const NO_INDEX = /no_index|dizin yok/;
+const FORWARDED: readonly NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
 
 export type HunterRun = (cmd: string, args: string[], o: { env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
@@ -51,7 +52,15 @@ export const spawnBounded: HunterRun = (cmd, args, o) => new Promise((resolve) =
   child.stderr.on("data", add("err"));
   let grace: NodeJS.Timeout | undefined;
   const t = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); grace = setTimeout(() => killGroup("SIGKILL"), 5000); }, o.timeoutMs);
+  // K1/Codex P2: ayrı grup, çağıranın grubuna gönderilen sinyali (approver iptali/zaman aşımı → vlad grubuna SIGTERM, terminalde Ctrl-C) almaz.
+  // Sinyal gelince etkin alt grubu öldür ve çık (dinleyici Node'un varsayılan çıkışını kaldırdığı için çıkış burada). Grace 1 sn < approver'ın 5 sn SIGKILL payı.
+  const onSignal = (sig: NodeJS.Signals): void => {
+    killGroup("SIGTERM");
+    setTimeout(() => { killGroup("SIGKILL"); process.exit(128 + (sig === "SIGINT" ? 2 : sig === "SIGHUP" ? 1 : 15)); }, 1000);
+  };
+  for (const s of FORWARDED) process.on(s, onSignal);
   const done = (code: number | null, extra = ""): void => {
+    for (const s of FORWARDED) process.off(s, onSignal);
     clearTimeout(t); if (grace) clearTimeout(grace);
     if (timedOut) killGroup("SIGKILL"); // SIGTERM'i yok sayan torun kalmasın
     resolve({ code, stdout: keep.out, stderr: keep.err + extra, timedOut });
