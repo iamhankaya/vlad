@@ -21,8 +21,13 @@ const LEGACY_OPS: readonly Op[] = ["mode night", "mode watch", "mode off", "inst
  * Korunan (VMT2 gerektiren) bilinçli izin kümesi, AÇIK liste: manifestte `console: none` olsalar da telefondan istenebilir ve yürütmede yalnız bunlara VMT2 verilir.
  * Engelli küme manifest türevidir (`isBlockedPath`): `console.kind === "none"` olan her yol + `remote` + `agent *`, bu liste hariç. Yeni `console: none` komut otomatik engellenir
  * (`mode request`/`mode token`/`approver run|install|uninstall|rotate|unlock`, `task close|release|repin`, `audit setup` … hepsi bu yoldan engelli).
+ * Daemon kurulum komutları (T20261128-09: `memwatch`, `hunter`) bu kümeye girer; ileride eklenen her `<x> install|uninstall` launchd komutu da
+ * buraya ve `NO_ARG_OPS`'a eklenmeli (aksi hâlde manifestteki `console: none` yüzünden telefondan istenemez; docs/uzaktan-onay.md).
  */
-export const PROTECTED_OPS: readonly Op[] = ["mode night", "mode watch", "mode off", "install", "setup", "monitor install", "monitor uninstall"];
+export const PROTECTED_OPS: readonly Op[] = ["mode night", "mode watch", "mode off", "install", "setup", "monitor install", "monitor uninstall",
+  "memwatch install", "memwatch uninstall", "hunter install", "hunter uninstall"];
+/** Argümansız korunan işlemler: komut yolundan sonra hiçbir argüman (bayrak/pozisyonel, `--json` dahil) kabul edilmez (bad_flag). */
+const NO_ARG_OPS: readonly Op[] = ["memwatch install", "memwatch uninstall", "hunter install", "hunter uninstall"];
 const isBlockedPath = (path: readonly string[]): boolean => {
   if (PROTECTED_OPS.includes(path.join(" "))) return false;
   if (path[0] === "remote" || path[0] === "agent") return true;
@@ -129,7 +134,9 @@ export function validateRequest(raw: unknown): Verdict {
     case "mode off": if (args.length !== 2) bad = { reason: "bad_flag", detail: "mode off argüman almaz" }; break;
     case "install": bad = parseFlags(args, 1, ARGV_SCHEMA.install); break;
     case "setup": bad = checkSetup(args); break;
-    default: break; // genel komut: ek şema yok; boyut/kontrol karakteri sınırları yukarıda, bildirim boyutu aşağıda
+    default:
+      if (NO_ARG_OPS.includes(op) && args.length !== 2) bad = { reason: "bad_flag", detail: `${op} argüman almaz` };
+      break; // genel komut: ek şema yok; boyut/kontrol karakteri sınırları yukarıda, bildirim boyutu aşağıda
   }
   if (!bad && bytes(actionLines(op, args).join("\n")) > MAX_ACTION_BYTES) return no("too_large", "istek bildirimde eksiksiz gösterilemeyecek kadar uzun");
   return bad ? no(bad.reason, bad.detail) : { ok: true, req: { v: 1, cid, op: op as Op, argv: args, requestedAt, requester } };

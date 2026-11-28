@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { consoleTimeoutMs } from "../commands/accessors.js";
+import { HUNTER_INSTALL_BUDGET_MS } from "../history/launchd.js";
+import { opOfArgv } from "./request.js";
 import { LIMITS, type Ctx } from "./types.js";
 
 /**
@@ -18,8 +20,16 @@ export function defaultExecEnv(p: { path: string; home: string; vladHome: string
   return { PATH: p.path, HOME: p.home, VLAD_HOME: p.vladHome, LANG: "en_US.UTF-8", ...(p.token ? { VLAD_MODE_TOKEN: p.token } : {}), ...(p.kb ? { VLAD_KB_DIR: p.kb } : {}) };
 }
 
+/**
+ * Konsola kapalı (`console: none`) ama telefondan istenebilen uzun korunan işlemler: manifestte konsol süresi yoktur, süre buradan gelir.
+ * `hunter install` cargo derlemesi (CARGO_BUILD_JOBS=2) + ilk dizin dakikalar sürer; adım süreleri bu bütçeye sığar (src/history/launchd.ts).
+ */
+const PROTECTED_EXEC_TIMEOUT_MS: Readonly<Record<string, number>> = { "hunter install": HUNTER_INSTALL_BUDGET_MS };
 /** F-vlad-360: yürütme süresi komutun manifest süre politikasından türer (task gate 31 dk vb.); en az LIMITS.execTimeoutMs. */
-export const execTimeoutFor = (argv: readonly string[]): number => Math.max(LIMITS.execTimeoutMs, consoleTimeoutMs(argv));
+export const execTimeoutFor = (argv: readonly string[]): number => {
+  const op = opOfArgv([...argv]);
+  return Math.max(LIMITS.execTimeoutMs, consoleTimeoutMs(argv), (op && PROTECTED_EXEC_TIMEOUT_MS[op]) || 0);
+};
 
 /** Test için kısa değerler; üretim yolu varsayılanları kullanır. */
 export interface ExecOpts { timeoutMs?: number; killGraceMs?: number; maxOutputBytes?: number }

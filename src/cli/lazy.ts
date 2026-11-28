@@ -39,6 +39,7 @@ export const GROUP_OF: Record<string, () => Promise<Register>> = {
   history: async () => (await import("./groups/history.js")).registerHistory,
   top: async () => (await import("./groups/memwatch.js")).registerMemwatch,
   memwatch: async () => (await import("./groups/memwatch.js")).registerMemwatch,
+  hunter: async () => (await import("./groups/hunter.js")).registerHunter,
 };
 
 /**

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,6 +106,28 @@ describe("telefon onayı: genel komut uçtan uca (servis + sahte yürütücü)",
     ch.h!.onBody(body("a1", p));
     await resultOf(p.id);
     expect(execRun.mock.calls[0]![1]).toMatch(TOKEN_RE);
+  });
+  it("daemon kurulumları (memwatch/hunter install): onaylanınca argv birebir yürütülür ve VMT2 o argv'ye bağlı verilir (T20261128-09)", async () => {
+    start();
+    const cases = [["memwatch", "install"], ["hunter", "install"], ["hunter", "uninstall"]];
+    for (const [i, argv] of cases.entries()) {
+      const p = await open(i + 1, argv, argv.join(" "));
+      ch.h!.onBody(body("a1", p));
+      expect(await resultOf(p.id)).toMatchObject({ status: "done", op: argv.join(" "), argv });
+      const [gotArgv, token] = execRun.mock.calls[i]!;
+      expect(gotArgv).toEqual(argv);
+      expect(token).toMatch(TOKEN_RE);
+      expect((token as string).split(".")[3]).toBe(createHash("sha256").update(JSON.stringify(argv), "utf8").digest("hex"));
+      t += LIMITS.cooldownMs + 1000;
+    }
+  });
+  it("küme dışı console:none komut (top) ve ek argümanlı kurulum isteği servis tarafından da reddedilir: yürütme yok", async () => {
+    start();
+    request(1, ["top"], "top");
+    expect(await ackOf(1)).toMatchObject({ status: "invalid", reason: "not_allowlisted" });
+    request(2, ["hunter", "install", "--repo", "/tmp/x"], "hunter install");
+    expect(await ackOf(2)).toMatchObject({ status: "invalid", reason: "bad_flag" });
+    expect(execRun).not.toHaveBeenCalled();
   });
   it("onaydan sonra yürütülmeyen sonuç (ctx_changed) 'çalıştırıldı' diye kaydedilmemeli (F-vlad-359)", async () => {
     start();
