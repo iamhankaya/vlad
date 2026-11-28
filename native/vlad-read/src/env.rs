@@ -88,8 +88,79 @@ pub fn parse_test_now(v: &str) -> Option<i64> {
 
 /// `Date.parse` alt kümesi: `YYYY-MM-DDTHH:MM:SS(.f{1,3})?(Z|±HH:MM)` → epoch ms; başka biçim None (çağıran `Defer::Time`).
 /// Sözleşme: kabul ettiği her girdide V8 `Date.parse` ile aynı sonucu verir; emin olmadığı girdiyi kabul etmez.
-pub fn parse_iso_ms(_s: &str) -> Option<i64> {
-    None // uygulama fazı (T20261128-22)
+/// Kabul edilen dilbilgisi (G): `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$`, geçerli takvim günü,
+/// saat ≤ 23, dakika/saniye ≤ 59 (artık saniye yok), ofset saati ≤ 14. G'deki her girdi ajv-formats `date-time` (full) de
+/// geçerlidir; şema doğrulayıcı (schema.rs) aynı fonksiyonu kullanır, G dışı tarih → defer.
+pub fn parse_iso_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let part = b.get(from..from + len)?;
+        if !part.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        Some(part.iter().fold(0i64, |n, d| n * 10 + i64::from(d - b'0')))
+    };
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (h, mi, sec) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    let mut i = 19;
+    let mut ms = 0i64;
+    if b[i] == b'.' {
+        let start = i + 1;
+        let mut end = start;
+        while end < b.len() && b[end].is_ascii_digit() {
+            end += 1;
+        }
+        let digits = end - start;
+        if !(1..=3).contains(&digits) {
+            return None;
+        }
+        ms = num(start, digits)? * [100, 10, 1][digits - 1];
+        i = end;
+    }
+    let offset_min = match &b[i..] {
+        [b'Z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (oh, om) = (num(i + 1, 2)?, num(i + 4, 2)?);
+            if oh > 14 || om > 59 {
+                return None;
+            }
+            let m = oh * 60 + om;
+            if *sign == b'-' {
+                -m
+            } else {
+                m
+            }
+        }
+        _ => return None,
+    };
+    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let days = days_from_civil(y, mo, d);
+    Some((((days * 24 + h) * 60 + mi - offset_min) * 60 + sec) * 1000 + ms)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// 1970-01-01'den gün sayısı (proleptik Gregoryen; H. Hinnant algoritması).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
@@ -112,6 +183,52 @@ mod tests {
             "１",
         ] {
             assert_eq!(parse_test_now(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn iso_matches_date_parse_vectors() {
+        // beklenenler node `Date.parse` çıktısıdır
+        for (s, ms) in [
+            ("2026-11-28T18:15:26+03:00", 1_795_878_926_000),
+            ("2024-02-29T00:00:00Z", 1_709_164_800_000),
+            ("1970-01-01T00:00:00.5Z", 500),
+            ("2026-11-28T18:15:26.123-05:30", 1_795_909_526_123),
+            ("0001-01-01T00:00:00Z", -62_135_596_800_000),
+            ("1969-12-31T23:59:59.999Z", -1),
+        ] {
+            assert_eq!(parse_iso_ms(s), Some(ms), "{s}");
+        }
+    }
+
+    #[test]
+    fn iso_rejects_outside_subset() {
+        for bad in [
+            "",
+            "2026-11-28",
+            "2026-11-28 18:15:26+03:00",
+            "2026-11-28t18:15:26Z",
+            "2026-11-28T18:15:26z",
+            "2026-11-28T18:15:26",
+            "2026-11-28T18:15+03:00",
+            "2026-11-28T18:15:26.1234Z",
+            "2026-11-28T18:15:26+0300",
+            "2026-11-28T18:15:26+03",
+            "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-00-10T00:00:00Z",
+            "2026-01-00T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T23:60:00Z",
+            "2026-01-01T23:59:60Z",
+            "2026-01-01T00:00:00+15:00",
+            "2026-01-01T00:00:00+03:60",
+            "+02026-01-01T00:00:00Z",
+            "２026-01-01T00:00:00Z",
+            " 2026-01-01T00:00:00Z",
+        ] {
+            assert_eq!(parse_iso_ms(bad), None, "{bad:?}");
         }
     }
 
