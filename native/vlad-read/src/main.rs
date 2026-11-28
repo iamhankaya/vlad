@@ -5,11 +5,10 @@
 //! Herhangi bir adım `Defer` dönerse ya da panik olursa (catch_unwind) stdout'a hiçbir şey yazılmadan
 //! `node <ikilinin dist'i>/cli.js <aynı argv>` çalışır (defer.rs). İkili kb'ye yazmaz, kilit almaz, ağa çıkmaz.
 
-// Sözleşme fazı iskeleti: imzalar uygulama fazında (T20261128-22) çağrılınca kalkar; o faz bu satırı siler.
-#![allow(dead_code)]
-
 mod cli;
 mod cmd;
+// sözleşme dosyası (T20261128-20, değişmez): `NotImplemented` ve `CODES` yalnız testlerde kullanılır
+#[cfg_attr(not(test), allow(dead_code))]
 mod defer;
 mod env;
 mod frontmatter;
@@ -17,6 +16,7 @@ mod json;
 mod kb;
 mod paths;
 mod schema;
+mod sys;
 mod task;
 
 use defer::Defer;

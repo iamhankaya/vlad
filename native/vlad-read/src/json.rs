@@ -61,7 +61,6 @@ impl Obj {
 pub enum JsonError {
     /// Sözdizimi hatası ya da alt küme dışı (float, tek vekil, derinlik)
     Unsupported(String),
-    NotImplemented,
 }
 
 /// `JSON.stringify(v)` ile bayt bayt aynı (sonda `\n` yok).
@@ -296,11 +295,16 @@ impl Parser<'_> {
         let mut out = String::new();
         loop {
             let start = self.i;
-            while self.i < self.b.len() && !matches!(self.b[self.i], b'"' | b'\\') && self.b[self.i] >= 0x20 {
+            while self.i < self.b.len()
+                && !matches!(self.b[self.i], b'"' | b'\\')
+                && self.b[self.i] >= 0x20
+            {
                 self.i += 1;
             }
             // girdi &str: sınırlar ASCII baytlarda olduğundan dilim geçerli UTF-8
-            out.push_str(std::str::from_utf8(&self.b[start..self.i]).map_err(|_| self.err("utf8"))?);
+            out.push_str(
+                std::str::from_utf8(&self.b[start..self.i]).map_err(|_| self.err("utf8"))?,
+            );
             match self.b.get(self.i) {
                 Some(b'"') => {
                     self.i += 1;
@@ -380,9 +384,15 @@ mod tests {
     fn parse_round_trips_supported_subset() {
         // girdi → JSON.stringify(JSON.parse(girdi)) (node ile aynı)
         for (src, want) in [
-            (r#" { "a" : [1, -2, true, false, null, "x"] , "b": {} } "#, r#"{"a":[1,-2,true,false,null,"x"],"b":{}}"#),
+            (
+                r#" { "a" : [1, -2, true, false, null, "x"] , "b": {} } "#,
+                r#"{"a":[1,-2,true,false,null,"x"],"b":{}}"#,
+            ),
             (r#"{"a":1,"b":2,"a":3}"#, r#"{"a":3,"b":2}"#),
-            (r#""\u00e7\ud83d\ude00\n\"\\\/\b\f\r\t""#, "\"ç😀\\n\\\"\\\\/\\b\\f\\r\\t\""),
+            (
+                r#""\u00e7\ud83d\ude00\n\"\\\/\b\f\r\t""#,
+                "\"ç😀\\n\\\"\\\\/\\b\\f\\r\\t\"",
+            ),
             ("9007199254740991", "9007199254740991"),
             ("-9007199254740991", "-9007199254740991"),
             ("[]", "[]"),
@@ -397,9 +407,26 @@ mod tests {
     fn parse_rejects_outside_subset() {
         let deep = format!("{}{}", "[".repeat(65), "]".repeat(65));
         for bad in [
-            "", "1.5", "1e3", "-0", "01", "9007199254740992", "-9007199254740992", "\"\\ud800\"", "\"\\udc00x\"",
-            "\"a\nb\"", "\u{feff}{}", "{\"a\":1,}", "[1,]", "{'a':1}", "nul", "\"\\x41\"", "{} x", "{\"__proto__\":1}",
-            "\u{a0}1", deep.as_str(),
+            "",
+            "1.5",
+            "1e3",
+            "-0",
+            "01",
+            "9007199254740992",
+            "-9007199254740992",
+            "\"\\ud800\"",
+            "\"\\udc00x\"",
+            "\"a\nb\"",
+            "\u{feff}{}",
+            "{\"a\":1,}",
+            "[1,]",
+            "{'a':1}",
+            "nul",
+            "\"\\x41\"",
+            "{} x",
+            "{\"__proto__\":1}",
+            "\u{a0}1",
+            deep.as_str(),
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
@@ -411,7 +438,9 @@ mod tests {
     fn index_like_keys_are_detected() {
         assert!(has_index_key(&parse(r#"{"a":{"10":1}}"#).unwrap()));
         assert!(has_index_key(&parse(r#"[{"0":1}]"#).unwrap()));
-        assert!(!has_index_key(&parse(r#"{"a":{"01":1,"-1":2,"1.5":3,"4294967295":4}}"#).unwrap()));
+        assert!(!has_index_key(
+            &parse(r#"{"a":{"01":1,"-1":2,"1.5":3,"4294967295":4}}"#).unwrap()
+        ));
         assert!(has_index_key(&parse(r#"{"4294967294":1}"#).unwrap()));
     }
 }

@@ -67,25 +67,34 @@ impl ConfigView {
     }
     /// `machineDef(cfg, cfg.brain)?.roots ?? []` — biçim beklenmedikse None (çağıran defer eder).
     pub fn brain_roots(&self) -> Option<Vec<String>> {
-        let Some(brain) = self.brain() else { return Some(Vec::new()) };
-        let Some(Value::Arr(ms)) = self.get("machines") else { return Some(Vec::new()) };
+        let Some(brain) = self.brain() else {
+            return Some(Vec::new());
+        };
+        let Some(Value::Arr(ms)) = self.get("machines") else {
+            return Some(Vec::new());
+        };
         let m = ms.iter().find_map(|m| match m {
             Value::Obj(o) if o.str("name") == Some(brain) => Some(o),
             _ => None,
         });
         match m.and_then(|o| o.get("roots")) {
             None => Some(Vec::new()),
-            Some(Value::Arr(rs)) => rs.iter().map(|r| match r {
-                Value::Str(s) => Some(s.clone()),
-                _ => None,
-            }).collect(),
+            Some(Value::Arr(rs)) => rs
+                .iter()
+                .map(|r| match r {
+                    Value::Str(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect(),
             Some(_) => None,
         }
     }
 }
 
 fn os_to_string(v: &std::ffi::OsStr, what: &str) -> Result<String, Defer> {
-    v.to_str().map(str::to_string).ok_or_else(|| Defer::Config(format!("{what} UTF-8 değil")))
+    v.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| Defer::Config(format!("{what} UTF-8 değil")))
 }
 
 pub fn vlad_home(env: &Env) -> Result<PathBuf, Defer> {
@@ -98,7 +107,10 @@ pub fn vlad_home(env: &Env) -> Result<PathBuf, Defer> {
         .and_then(|e| e.parent()?.parent()?.parent())
         .ok_or_else(|| Defer::Config("ikili konumundan kök bulunamadı".into()))?;
     if !home.join("dist").join("cli.js").is_file() {
-        return Err(Defer::Config(format!("{}: dist/cli.js yok", home.display())));
+        return Err(Defer::Config(format!(
+            "{}: dist/cli.js yok",
+            home.display()
+        )));
     }
     Ok(home.to_path_buf())
 }
@@ -110,7 +122,10 @@ pub fn js_resolve(base: &Path, p: &Path) -> PathBuf {
     } else if base.is_absolute() {
         base.join(p)
     } else {
-        std::env::current_dir().unwrap_or_default().join(base).join(p)
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(base)
+            .join(p)
     };
     let mut out = PathBuf::new();
     for c in joined.components() {
@@ -130,11 +145,21 @@ pub fn js_resolve(base: &Path, p: &Path) -> PathBuf {
 /// (dizin, explicit)
 pub fn resolve_kb_dir(home: &Path, env: &Env, cfg: &ConfigView) -> Result<(PathBuf, bool), Defer> {
     if let Some(d) = &env.vlad_kb_dir {
-        return Ok((js_resolve(home, Path::new(&os_to_string(d, "VLAD_KB_DIR")?)), true));
+        return Ok((
+            js_resolve(home, Path::new(&os_to_string(d, "VLAD_KB_DIR")?)),
+            true,
+        ));
     }
     if let Some(k) = cfg.raw.str("kbDir").filter(|k| !k.is_empty()) {
         let p = Path::new(k);
-        return Ok((if p.is_absolute() { p.to_path_buf() } else { js_resolve(home, p) }, true));
+        return Ok((
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                js_resolve(home, p)
+            },
+            true,
+        ));
     }
     Ok((home.join("kb"), false))
 }
@@ -164,8 +189,10 @@ fn read_object(file: &Path) -> Result<Obj, Defer> {
     if !crate::kb::exists(file) {
         return Ok(Obj::new());
     }
-    let text = std::fs::read(file).map_err(|e| Defer::Config(format!("{}: {e}", file.display())))?;
-    let text = String::from_utf8(text).map_err(|_| Defer::Config(format!("{}: UTF-8 değil", file.display())))?;
+    let text =
+        std::fs::read(file).map_err(|e| Defer::Config(format!("{}: {e}", file.display())))?;
+    let text = String::from_utf8(text)
+        .map_err(|_| Defer::Config(format!("{}: UTF-8 değil", file.display())))?;
     match crate::json::parse(&text) {
         Ok(Value::Obj(o)) => Ok(o),
         Ok(_) => Err(Defer::Config(format!("{}: nesne olmalı", file.display()))),
@@ -208,7 +235,9 @@ fn worktree_dir_ok(d: &str) -> bool {
 
 /// `loadConfig` + `checkMachines` (şema dışı denetimler); false → TS `unknown`.
 fn machines_config_ok(cfg: &ConfigView) -> Option<Vec<String>> {
-    let Some(Value::Arr(ms)) = cfg.get("machines") else { return None };
+    let Some(Value::Arr(ms)) = cfg.get("machines") else {
+        return None;
+    };
     match cfg.get("workerAutoCompact") {
         None => {}
         Some(Value::Str(s)) if auto_compact_ok(s) => {}
@@ -222,7 +251,9 @@ fn machines_config_ok(cfg: &ConfigView) -> Option<Vec<String>> {
     for m in ms {
         let Value::Obj(o) = m else { return None };
         let name = o.str("name")?;
-        let Some(Value::Obj(agent)) = o.get("agent") else { return None };
+        let Some(Value::Obj(agent)) = o.get("agent") else {
+            return None;
+        };
         match o.get("worktreeDir") {
             None => {}
             Some(Value::Str(d)) if worktree_dir_ok(d) => {}
@@ -244,7 +275,10 @@ fn machines_config_ok(cfg: &ConfigView) -> Option<Vec<String>> {
     };
     let dup = |v: &[String]| v.iter().enumerate().any(|(i, n)| v[..i].contains(n));
     let brain = cfg.brain()?;
-    if names.iter().chain(&consoles).any(|n| n == "self") || dup(&names) || !names.iter().any(|n| n == brain) {
+    if names.iter().chain(&consoles).any(|n| n == "self")
+        || dup(&names)
+        || !names.iter().any(|n| n == brain)
+    {
         return None;
     }
     if consoles.iter().any(|c| names.contains(c)) || dup(&consoles) {
@@ -267,7 +301,9 @@ fn self_name(home: &Path, env: &Env) -> Option<String> {
         None => home.join("vlad.local.json"),
     };
     let text = String::from_utf8(std::fs::read(file).ok()?).ok()?;
-    let Ok(Value::Obj(o)) = crate::json::parse(&text) else { return None };
+    let Ok(Value::Obj(o)) = crate::json::parse(&text) else {
+        return None;
+    };
     o.str("self").filter(|s| !s.is_empty()).map(str::to_string)
 }
 
@@ -276,12 +312,20 @@ pub fn worker_state(home: &Path, env: &Env, cfg: &ConfigView) -> Result<WorkerKi
     if env.vlad_forwarded || !cfg.raw.has("machines") {
         return Ok(WorkerKind::Off);
     }
-    let Some(names) = machines_config_ok(cfg) else { return Ok(WorkerKind::Unknown) };
-    let Some(me) = self_name(home, env) else { return Ok(WorkerKind::Unknown) };
+    let Some(names) = machines_config_ok(cfg) else {
+        return Ok(WorkerKind::Unknown);
+    };
+    let Some(me) = self_name(home, env) else {
+        return Ok(WorkerKind::Unknown);
+    };
     if !names.contains(&me) {
         return Ok(WorkerKind::Unknown);
     }
-    Ok(if cfg.brain() == Some(me.as_str()) { WorkerKind::Brain } else { WorkerKind::Worker })
+    Ok(if cfg.brain() == Some(me.as_str()) {
+        WorkerKind::Brain
+    } else {
+        WorkerKind::Worker
+    })
 }
 
 #[cfg(test)]
@@ -290,7 +334,9 @@ mod tests {
     use crate::kb::testutil::TempDir;
 
     fn cfg(json: &str) -> ConfigView {
-        let crate::json::Value::Obj(raw) = crate::json::parse(json).unwrap() else { panic!() };
+        let crate::json::Value::Obj(raw) = crate::json::parse(json).unwrap() else {
+            panic!()
+        };
         ConfigView { raw }
     }
 
@@ -300,7 +346,10 @@ mod tests {
         assert_eq!(read_config_layers(t.path()).unwrap(), ConfigView::default());
         t.write("vlad.config.json", r#"{"a":1,"b":{"x":1},"c":3}"#);
         t.write("vlad.config.local.json", r#"{"b":{"y":2},"c":null,"d":4}"#);
-        assert_eq!(read_config_layers(t.path()).unwrap(), cfg(r#"{"a":1,"b":{"y":2},"d":4}"#));
+        assert_eq!(
+            read_config_layers(t.path()).unwrap(),
+            cfg(r#"{"a":1,"b":{"y":2},"d":4}"#)
+        );
         t.write("vlad.config.local.json", "[]");
         assert_eq!(read_config_layers(t.path()).unwrap_err().code(), "config");
         t.write("vlad.config.local.json", "{bozuk");
@@ -312,25 +361,60 @@ mod tests {
         let t = TempDir::new("kbdir");
         let home = t.path();
         let none = Env::default();
-        assert_eq!(resolve_kb_dir(home, &none, &ConfigView::default()).unwrap(), (home.join("kb"), false));
-        assert_eq!(resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":"../x/./y/"}"#)).unwrap().0, home.parent().unwrap().join("x/y"));
-        assert_eq!(resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":"/abs/k"}"#)).unwrap(), (PathBuf::from("/abs/k"), true));
-        assert_eq!(resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":""}"#)).unwrap().1, false);
-        assert_eq!(resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":5}"#)).unwrap().1, false);
+        assert_eq!(
+            resolve_kb_dir(home, &none, &ConfigView::default()).unwrap(),
+            (home.join("kb"), false)
+        );
+        assert_eq!(
+            resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":"../x/./y/"}"#))
+                .unwrap()
+                .0,
+            home.parent().unwrap().join("x/y")
+        );
+        assert_eq!(
+            resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":"/abs/k"}"#)).unwrap(),
+            (PathBuf::from("/abs/k"), true)
+        );
+        assert!(
+            !resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":""}"#))
+                .unwrap()
+                .1
+        );
+        assert!(
+            !resolve_kb_dir(home, &none, &cfg(r#"{"kbDir":5}"#))
+                .unwrap()
+                .1
+        );
         let e = Env::from_pairs(&[("VLAD_KB_DIR", "rel/kb")]);
-        assert_eq!(resolve_kb_dir(home, &e, &cfg(r#"{"kbDir":"/abs/k"}"#)).unwrap(), (home.join("rel/kb"), true));
+        assert_eq!(
+            resolve_kb_dir(home, &e, &cfg(r#"{"kbDir":"/abs/k"}"#)).unwrap(),
+            (home.join("rel/kb"), true)
+        );
         // açık ve yok → kb defer; varsayılan yok → hata değil
-        assert_eq!(kb_paths(home, &e, &ConfigView::default()).unwrap_err().code(), "kb");
+        assert_eq!(
+            kb_paths(home, &e, &ConfigView::default())
+                .unwrap_err()
+                .code(),
+            "kb"
+        );
         let p = kb_paths(home, &none, &ConfigView::default()).unwrap();
-        assert_eq!((p.tasks, p.roles), (home.join("kb/tasks"), home.join("roles")));
+        assert_eq!(
+            (p.tasks, p.roles),
+            (home.join("kb/tasks"), home.join("roles"))
+        );
     }
 
     #[test]
     fn home_from_env_or_binary_location() {
         let t = TempDir::new("home");
-        assert_eq!(vlad_home(&Env::from_pairs(&[("VLAD_HOME", "/h")])).unwrap(), PathBuf::from("/h"));
-        let mut e = Env::default();
-        e.exe = Some(t.path().join("dist/bin/vlad-read"));
+        assert_eq!(
+            vlad_home(&Env::from_pairs(&[("VLAD_HOME", "/h")])).unwrap(),
+            PathBuf::from("/h")
+        );
+        let e = Env {
+            exe: Some(t.path().join("dist/bin/vlad-read")),
+            ..Env::default()
+        };
         assert_eq!(vlad_home(&e).unwrap_err().code(), "config"); // dist/cli.js yok
         t.write("dist/cli.js", "");
         assert_eq!(vlad_home(&e).unwrap(), t.path());
@@ -342,7 +426,9 @@ mod tests {
     fn worker_state_like_ts() {
         let t = TempDir::new("ws");
         let home = t.path();
-        let m = |pairs: &[(&str, &str)], c: &str| worker_state(home, &Env::from_pairs(pairs), &cfg(c)).unwrap();
+        let m = |pairs: &[(&str, &str)], c: &str| {
+            worker_state(home, &Env::from_pairs(pairs), &cfg(c)).unwrap()
+        };
         assert_eq!(m(&[], "{}"), WorkerKind::Off);
         assert_eq!(m(&[("VLAD_FORWARDED", "1")], MACHINES), WorkerKind::Off);
         assert_eq!(m(&[("VLAD_MACHINE", "mac")], MACHINES), WorkerKind::Brain);
@@ -352,7 +438,10 @@ mod tests {
         t.write("vlad.local.json", r#"{"self":"mac","keys":{}}"#);
         assert_eq!(m(&[], MACHINES), WorkerKind::Brain);
         let lf = t.write("other.json", r#"{"self":"win"}"#);
-        assert_eq!(m(&[("VLAD_LOCAL_FILE", lf.to_str().unwrap())], MACHINES), WorkerKind::Worker);
+        assert_eq!(
+            m(&[("VLAD_LOCAL_FILE", lf.to_str().unwrap())], MACHINES),
+            WorkerKind::Worker
+        );
         t.write("vlad.local.json", r#"{"self":7}"#);
         assert_eq!(m(&[], MACHINES), WorkerKind::Unknown);
         // loadConfig denetimleri (checkMachines, worktreeDir, workerAutoCompact) → unknown
@@ -372,6 +461,12 @@ mod tests {
         ] {
             assert_eq!(m(mac, bad), WorkerKind::Unknown, "{bad}");
         }
-        assert_eq!(m(mac, r#"{"brain":"mac","machines":[{"name":"mac","agent":{}}],"workerAutoCompact":"0.1M"}"#), WorkerKind::Brain);
+        assert_eq!(
+            m(
+                mac,
+                r#"{"brain":"mac","machines":[{"name":"mac","agent":{}}],"workerAutoCompact":"0.1M"}"#
+            ),
+            WorkerKind::Brain
+        );
     }
 }

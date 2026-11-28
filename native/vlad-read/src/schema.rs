@@ -40,7 +40,9 @@ pub fn check_pin(schemas: &Path, kind: &str) -> Result<(), Defer> {
     let raw = std::fs::read(schemas.join(format!("{kind}.schema.json")));
     match (pin, raw) {
         (Some(p), Ok(raw)) if fnv1a64(&raw) == p => Ok(()),
-        _ => Err(Defer::Schema(format!("{kind}.schema.json sabitlenen sürüm değil"))),
+        _ => Err(Defer::Schema(format!(
+            "{kind}.schema.json sabitlenen sürüm değil"
+        ))),
     }
 }
 
@@ -110,11 +112,14 @@ fn task_id(s: &str) -> bool {
 /// `^[a-z][a-z0-9-]*$`
 pub fn slug_lower(s: &str) -> bool {
     s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 /// `^[a-z0-9][a-z0-9-]*$` / `^[a-z0-9-]+$`
 fn lower_dash(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 pub fn project_slug(s: &str) -> bool {
     lower_dash(s) && !s.starts_with('-')
@@ -127,17 +132,37 @@ fn finding_id(s: &str) -> bool {
 }
 /// `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`
 fn repo(s: &str) -> bool {
-    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    };
     s.split_once('/').is_some_and(|(a, b)| part(a) && part(b))
 }
 
-const TASK_REQUIRED: &[&str] = &["id", "project", "title", "kind", "state", "autonomy", "created", "updated"];
+const TASK_REQUIRED: &[&str] = &[
+    "id", "project", "title", "kind", "state", "autonomy", "created", "updated",
+];
 const TASK_PROPS: &[(&str, Check)] = &[
     ("id", |v| str_is(v, task_id)),
     ("project", is_str),
     ("title", is_str),
     ("kind", |v| one_of(v, &["dev", "research", "pipeline"])),
-    ("state", |v| one_of(v, &["queued", "running", "blocked", "stalled", "awaiting_approval", "done", "failed", "cancelled"])),
+    ("state", |v| {
+        one_of(
+            v,
+            &[
+                "queued",
+                "running",
+                "blocked",
+                "stalled",
+                "awaiting_approval",
+                "done",
+                "failed",
+                "cancelled",
+            ],
+        )
+    }),
     ("autonomy", |v| one_of(v, &["plan", "commit", "pr"])),
     ("branch", |v| null_or(v, any)),
     ("worktree", |v| null_or(v, any)),
@@ -151,14 +176,22 @@ const TASK_PROPS: &[(&str, Check)] = &[
     ("depends_on", |v| str_array(v, task_id)),
     ("phase", |v| null_or(v, any)),
     ("report_file", |v| null_or(v, any)),
-    ("model", |v| null_or(v, |s| ["haiku", "sonnet", "opus"].contains(&s))),
+    ("model", |v| {
+        null_or(v, |s| ["haiku", "sonnet", "opus"].contains(&s))
+    }),
     ("model_reason", |v| null_or(v, any)),
     ("machine", |v| null_or(v, slug_lower)),
     ("machine_reserved", |v| null_or(v, date_time)),
     ("launch_op", |v| null_or(v, |s| !s.is_empty())),
     ("experiment", |v| match v {
         Value::Null => true,
-        Value::Obj(o) => object(o, "experiment", &["ponytail"], &[("ponytail", |v| one_of(v, &["on", "off"]))]).is_ok(),
+        Value::Obj(o) => object(
+            o,
+            "experiment",
+            &["ponytail"],
+            &[("ponytail", |v| one_of(v, &["on", "off"]))],
+        )
+        .is_ok(),
         _ => false,
     }),
     ("last_green_gate", |v| match v {
@@ -168,7 +201,13 @@ const TASK_PROPS: &[(&str, Check)] = &[
             "last_green_gate",
             &["head", "target", "at"],
             &[
-                ("head", |v| str_is(v, |s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))),
+                ("head", |v| {
+                    str_is(v, |s| {
+                        s.len() == 40
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                }),
                 ("target", |v| one_of(v, &["task", "integration"])),
                 ("at", is_str),
             ],
@@ -176,12 +215,14 @@ const TASK_PROPS: &[(&str, Check)] = &[
         .is_ok(),
         _ => false,
     }),
-    ("released_ops", |v| match v {
+    ("released_ops", |v| {
+        match v {
         Value::Null => true,
         Value::Arr(a) => a.iter().all(|x| {
             matches!(x, Value::Obj(o) if object(o, "released_ops", &["machine", "op"], &[("machine", nonempty), ("op", nonempty)]).is_ok())
         }),
         _ => false,
+    }
     }),
 ];
 
@@ -189,7 +230,9 @@ const TASK_PROPS: &[(&str, Check)] = &[
 pub fn validate_task(data: &Obj) -> Result<(), Defer> {
     object(data, "task", TASK_REQUIRED, TASK_PROPS)?;
     // if model === "opus" then model_reason: string, minLength 1 (ajv ucs2length: boş değil yeter)
-    if matches!(data.get("model"), Some(Value::Str(m)) if m == "opus") && !data.get("model_reason").is_some_and(nonempty) {
+    if matches!(data.get("model"), Some(Value::Str(m)) if m == "opus")
+        && !data.get("model_reason").is_some_and(nonempty)
+    {
         return Err(fail("task: opus için model_reason"));
     }
     Ok(())
@@ -199,12 +242,25 @@ pub fn validate_finding(data: &Obj) -> Result<(), Defer> {
     object(
         data,
         "finding",
-        &["id", "project", "severity", "state", "source_task", "title", "created", "updated"],
+        &[
+            "id",
+            "project",
+            "severity",
+            "state",
+            "source_task",
+            "title",
+            "created",
+            "updated",
+        ],
         &[
             ("id", |v| str_is(v, finding_id)),
             ("project", |v| str_is(v, lower_dash)),
-            ("severity", |v| one_of(v, &["kritik", "yüksek", "orta", "düşük", "bilgi"])),
-            ("state", |v| one_of(v, &["open", "deferred", "fixed", "wontfix"])),
+            ("severity", |v| {
+                one_of(v, &["kritik", "yüksek", "orta", "düşük", "bilgi"])
+            }),
+            ("state", |v| {
+                one_of(v, &["open", "deferred", "fixed", "wontfix"])
+            }),
             ("source_task", |v| str_is(v, task_id)),
             ("title", nonempty),
             ("fixed_by", |v| null_or(v, task_id)),
@@ -219,7 +275,16 @@ pub fn validate_project(data: &Obj) -> Result<(), Defer> {
     object(
         data,
         "project",
-        &["slug", "name", "path", "stack", "status", "autonomy", "last_activity", "last_scanned"],
+        &[
+            "slug",
+            "name",
+            "path",
+            "stack",
+            "status",
+            "autonomy",
+            "last_activity",
+            "last_scanned",
+        ],
         &[
             ("slug", |v| str_is(v, project_slug)),
             ("name", is_str),
@@ -255,14 +320,19 @@ pub fn validate_role(data: &Obj) -> Result<(), Defer> {
         &["slug", "title", "kind", "summary"],
         &[
             ("slug", |v| str_is(v, slug_lower)),
-            ("title", |v| str_is(v, |s| !s.is_empty() && !s.contains('"'))),
+            ("title", |v| {
+                str_is(v, |s| !s.is_empty() && !s.contains('"'))
+            }),
             ("kind", |v| one_of(v, &["advisory", "executor"])),
             ("summary", nonempty),
-            ("skills", |v| str_array(v, |s| !s.is_empty() && !s.contains(['"', '`']))),
+            ("skills", |v| {
+                str_array(v, |s| !s.is_empty() && !s.contains(['"', '`']))
+            }),
             ("model", |v| {
                 str_is(v, |s| {
                     s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._[]-".contains(&b))
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._[]-".contains(&b))
                 })
             }),
         ],
@@ -290,8 +360,16 @@ mod tests {
     #[test]
     fn other_schemas_are_pinned() {
         for (kind, pin) in PINS {
-            let raw = std::fs::read(format!("{}/../../schemas/{kind}.schema.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
-            assert_eq!(fnv1a64(&raw), *pin, "schemas/{kind}.schema.json değişti: doğrulayıcıyı güncelle, sonra sabiti");
+            let raw = std::fs::read(format!(
+                "{}/../../schemas/{kind}.schema.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap();
+            assert_eq!(
+                fnv1a64(&raw),
+                *pin,
+                "schemas/{kind}.schema.json değişti: doğrulayıcıyı güncelle, sonra sabiti"
+            );
         }
     }
 
@@ -322,11 +400,16 @@ mod tests {
             "2026-11-28T15:15:26+0300",
             "2026-11-28T15:15:26+03\"",
         ];
-        let Value::Arr(cases) = parse(include_str!("../testdata/schema-vectors.json")).unwrap() else { panic!() };
+        let Value::Arr(cases) = parse(include_str!("../testdata/schema-vectors.json")).unwrap()
+        else {
+            panic!()
+        };
         let mut agree_ok = 0;
         for c in &cases {
             let Value::Obj(c) = c else { panic!() };
-            let (Some(Value::Str(kind)), Some(Value::Obj(data)), Some(Value::Bool(ok))) = (c.get("kind"), c.get("data"), c.get("ok")) else {
+            let (Some(Value::Str(kind)), Some(Value::Obj(data)), Some(Value::Bool(ok))) =
+                (c.get("kind"), c.get("data"), c.get("ok"))
+            else {
                 panic!()
             };
             let got = match kind.as_str() {
@@ -342,7 +425,10 @@ mod tests {
                 (Ok(()), false) => panic!("Rust geçirdi, ajv reddetti: {kind} {shown}"),
                 (Err(e), true) => {
                     assert_eq!(e.code(), "schema");
-                    assert!(OUT_OF_G.iter().any(|d| shown.contains(d)), "ajv geçirdi, Rust reddetti: {kind} {shown}");
+                    assert!(
+                        OUT_OF_G.iter().any(|d| shown.contains(d)),
+                        "ajv geçirdi, Rust reddetti: {kind} {shown}"
+                    );
                 }
                 (Err(e), false) => assert_eq!(e.code(), "schema"),
             }

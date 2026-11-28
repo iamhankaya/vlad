@@ -35,7 +35,10 @@ fn is_digit_run(s: &str) -> bool {
 
 /// `CORE_SPECIAL.some(re => re.test(v))`
 fn core_special(v: &str) -> bool {
-    if matches!(v, "~" | "null" | "Null" | "NULL" | "true" | "True" | "TRUE" | "false" | "False" | "FALSE") {
+    if matches!(
+        v,
+        "~" | "null" | "Null" | "NULL" | "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
+    ) {
         return true;
     }
     if matches!(v, ".nan" | ".NaN" | ".NAN") {
@@ -81,11 +84,18 @@ fn int_value(v: &str) -> Value {
 const PLAIN_FIRST_BAD: &str = "-?:,[]{}#&*!|>'\"%@` \t";
 
 fn plain_safe(v: &str) -> bool {
-    let Some(c) = v.chars().next() else { return false };
+    let Some(c) = v.chars().next() else {
+        return false;
+    };
     if PLAIN_FIRST_BAD.contains(c) || has_odd(v) {
         return false;
     }
-    if v.contains(": ") || v.contains(" #") || v.contains('\t') || v.ends_with(':') || v.ends_with(' ') {
+    if v.contains(": ")
+        || v.contains(" #")
+        || v.contains('\t')
+        || v.ends_with(':')
+        || v.ends_with(' ')
+    {
         return false;
     }
     !core_special(v)
@@ -230,7 +240,9 @@ pub fn fast(src: &str) -> Option<Obj> {
                 let mut items = Vec::new();
                 let mut indent: Option<&str> = None;
                 while i + 1 < lines.len() {
-                    let Some((ind, it)) = item_line(lines[i + 1]) else { break };
+                    let Some((ind, it)) = item_line(lines[i + 1]) else {
+                        break;
+                    };
                     if indent.is_some_and(|x| x != ind) {
                         return None;
                     }
@@ -245,12 +257,20 @@ pub fn fast(src: &str) -> Option<Obj> {
                 if next_ws_or_dash(i + 1) {
                     return None;
                 }
-                out.set(key, if items.is_empty() { Value::Null } else { Value::Arr(items) });
+                out.set(
+                    key,
+                    if items.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Arr(items)
+                    },
+                );
             }
             Some(raw) => {
                 if let Some(v) = scalar(raw) {
                     if i + 1 < lines.len() && starts_ws(lines[i + 1]) {
-                        let plain = matches!(&v, Value::Str(s) if s == raw) && !raw.starts_with(['"', '\'']);
+                        let plain = matches!(&v, Value::Str(s) if s == raw)
+                            && !raw.starts_with(['"', '\'']);
                         if !plain {
                             return None;
                         }
@@ -262,7 +282,12 @@ pub fn fast(src: &str) -> Option<Obj> {
                     }
                 } else {
                     // serileştiricinin katlanmış çift tırnaklı dizgisi
-                    if !raw.starts_with('"') || raw.len() < 2 || raw.contains('\\') || raw[1..].contains('"') || has_odd(raw) {
+                    if !raw.starts_with('"')
+                        || raw.len() < 2
+                        || raw.contains('\\')
+                        || raw[1..].contains('"')
+                        || has_odd(raw)
+                    {
                         return None;
                     }
                     let first = raw[1..].trim_end_matches([' ', '\t']);
@@ -282,7 +307,11 @@ pub fn fast(src: &str) -> Option<Obj> {
                         }
                         let mut piece = line.trim_start_matches([' ', '\t']);
                         let closed = q.is_some();
-                        piece = if closed { &piece[..piece.len() - 1] } else { piece.trim_end_matches([' ', '\t']) };
+                        piece = if closed {
+                            &piece[..piece.len() - 1]
+                        } else {
+                            piece.trim_end_matches([' ', '\t'])
+                        };
                         if piece.is_empty() {
                             return None;
                         }
@@ -322,7 +351,13 @@ impl<'a> Narrow<'a> {
     }
 
     /// `indent` girintili blok map'in girdileri (`first` verildiyse ilk girdi o metinden: `- k: v` liste öğesi).
-    fn map(&self, mut i: usize, indent: usize, first: Option<&'a str>, depth: usize) -> Result<(Obj, usize), Defer> {
+    fn map(
+        &self,
+        mut i: usize,
+        indent: usize,
+        first: Option<&'a str>,
+        depth: usize,
+    ) -> Result<(Obj, usize), Defer> {
         if depth > MAX_DEPTH {
             return Err(yaml_defer("derinlik", i));
         }
@@ -343,7 +378,14 @@ impl<'a> Narrow<'a> {
     }
 
     /// Bir `key: değer` girdisi (`text` satırın girinti sonrası); sonraki satır dizinini döner.
-    fn entry(&self, text: &'a str, i: usize, indent: usize, out: &mut Obj, depth: usize) -> Result<usize, Defer> {
+    fn entry(
+        &self,
+        text: &'a str,
+        i: usize,
+        indent: usize,
+        out: &mut Obj,
+        depth: usize,
+    ) -> Result<usize, Defer> {
         let n = key_chars(text);
         if n == 0 || text.as_bytes().get(n) != Some(&b':') {
             return Err(yaml_defer("anahtar satırı değil", i));
@@ -356,7 +398,9 @@ impl<'a> Narrow<'a> {
         let (value, next) = if rest.is_empty() {
             self.block_value(i + 1, indent, depth)?
         } else {
-            let r = rest.strip_prefix(' ').ok_or_else(|| yaml_defer("anahtar sonrası", i))?;
+            let r = rest
+                .strip_prefix(' ')
+                .ok_or_else(|| yaml_defer("anahtar sonrası", i))?;
             self.inline(r, i, indent)?
         };
         out.set(key, value);
@@ -365,7 +409,9 @@ impl<'a> Narrow<'a> {
 
     /// `key:` sonrası: iç içe map, blok liste ya da null.
     fn block_value(&self, j: usize, indent: usize, depth: usize) -> Result<(Value, usize), Defer> {
-        let Some(m) = self.indent(j) else { return Ok((Value::Null, j)) };
+        let Some(m) = self.indent(j) else {
+            return Ok((Value::Null, j));
+        };
         let t = &self.lines[j][m..];
         let is_item = t.starts_with("- ") || t == "-";
         if m > indent && !is_item {
@@ -395,7 +441,9 @@ impl<'a> Narrow<'a> {
                 return Err(yaml_defer("liste öğesi biçimi", i));
             }
             let n = key_chars(item);
-            let map_item = n > 0 && matches!(item.as_bytes().get(n), Some(b':')) && matches!(item.as_bytes().get(n + 1), None | Some(b' '));
+            let map_item = n > 0
+                && matches!(item.as_bytes().get(n), Some(b':'))
+                && matches!(item.as_bytes().get(n + 1), None | Some(b' '));
             let (v, next) = if map_item {
                 let (o, next) = self.map(i, m + 2, Some(item), depth + 1)?;
                 (Value::Obj(o), next)
@@ -415,7 +463,11 @@ impl<'a> Narrow<'a> {
     fn inline(&self, r: &'a str, i: usize, parent: usize) -> Result<(Value, usize), Defer> {
         let continues = |j: usize| self.indent(j).is_some_and(|x| x > parent);
         if r == "[]" {
-            return if continues(i + 1) { Err(yaml_defer("[] sonrası devam", i)) } else { Ok((Value::Arr(Vec::new()), i + 1)) };
+            return if continues(i + 1) {
+                Err(yaml_defer("[] sonrası devam", i))
+            } else {
+                Ok((Value::Arr(Vec::new()), i + 1))
+            };
         }
         if r.starts_with('"') || r.starts_with('\'') {
             let (s, next) = self.quoted(r, i, parent)?;
@@ -426,7 +478,9 @@ impl<'a> Narrow<'a> {
         }
         let first = r.chars().next().unwrap_or(' ');
         let second = r.chars().nth(1);
-        if " ,[]{}#&*!|>%@`".contains(first) || ("-?:".contains(first) && matches!(second, None | Some(' '))) {
+        if " ,[]{}#&*!|>%@`".contains(first)
+            || ("-?:".contains(first) && matches!(second, None | Some(' ')))
+        {
             return Err(yaml_defer("göstergeyle başlayan değer", i));
         }
         let piece_ok = |p: &str| !p.contains(": ") && !p.contains(" #") && !p.ends_with(':');
@@ -438,7 +492,9 @@ impl<'a> Narrow<'a> {
         let mut j = i + 1;
         while continues(j) {
             let p = self.lines[j].trim_matches(' ');
-            let starts_indicator = p.starts_with('#') || ["- ", "? ", ": "].iter().any(|x| p.starts_with(x)) || matches!(p, "-" | "?" | ":");
+            let starts_indicator = p.starts_with('#')
+                || ["- ", "? ", ": "].iter().any(|x| p.starts_with(x))
+                || matches!(p, "-" | "?" | ":");
             if starts_indicator || !piece_ok(p) {
                 return Err(yaml_defer("plain devam satırı", j));
             }
@@ -487,7 +543,10 @@ impl<'a> Narrow<'a> {
                     let mut hex = |n: usize| -> Result<u32, Defer> {
                         let mut v = 0u32;
                         for _ in 0..n {
-                            let d = chars.next().and_then(|(_, h)| h.to_digit(16)).ok_or_else(|| yaml_defer("kaçış", i))?;
+                            let d = chars
+                                .next()
+                                .and_then(|(_, h)| h.to_digit(16))
+                                .ok_or_else(|| yaml_defer("kaçış", i))?;
                             v = v * 16 + d;
                         }
                         Ok(v)
@@ -511,7 +570,9 @@ impl<'a> Narrow<'a> {
                         'L' => '\u{2028}',
                         'P' => '\u{2029}',
                         'x' => char::from_u32(hex(2)?).ok_or_else(|| yaml_defer("kaçış", i))?,
-                        'u' => char::from_u32(hex(4)?).ok_or_else(|| yaml_defer("kaçış (vekil)", i))?,
+                        'u' => {
+                            char::from_u32(hex(4)?).ok_or_else(|| yaml_defer("kaçış (vekil)", i))?
+                        }
                         'U' => char::from_u32(hex(8)?).ok_or_else(|| yaml_defer("kaçış", i))?,
                         _ => return Err(yaml_defer("bilinmeyen kaçış", i)),
                     };
@@ -528,7 +589,10 @@ impl<'a> Narrow<'a> {
             }
             // satır bitti, tırnak kapanmadı: katla
             i += 1;
-            let next = self.lines.get(i).ok_or_else(|| yaml_defer("kapanmamış tırnak", i))?;
+            let next = self
+                .lines
+                .get(i)
+                .ok_or_else(|| yaml_defer("kapanmamış tırnak", i))?;
             if indent_of(next) <= parent {
                 return Err(yaml_defer("tırnak devamı girintisiz", i));
             }
@@ -547,13 +611,23 @@ impl<'a> Narrow<'a> {
 
 /// 2. katman (yalnız `fast` None verdiğinde çağrılır).
 pub fn narrow(src: &str) -> Result<Obj, Defer> {
-    if let Some(c) = src.chars().find(|c| (*c != '\n' && is_odd(*c)) || *c == '\t') {
-        return Err(Defer::Yaml(format!("desteklenmeyen karakter U+{:04X}", c as u32)));
+    if let Some(c) = src
+        .chars()
+        .find(|c| (*c != '\n' && is_odd(*c)) || *c == '\t')
+    {
+        return Err(Defer::Yaml(format!(
+            "desteklenmeyen karakter U+{:04X}",
+            c as u32
+        )));
     }
     let lines: Vec<&str> = src.split('\n').collect();
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim_start_matches(' ');
-        if t.trim_end_matches(' ').is_empty() || t.starts_with('#') || l.starts_with("---") || l.starts_with("...") {
+        if t.trim_end_matches(' ').is_empty()
+            || t.starts_with('#')
+            || l.starts_with("---")
+            || l.starts_with("...")
+        {
             return Err(yaml_defer("boş/yorum/belge satırı", i));
         }
     }
@@ -578,11 +652,6 @@ pub fn parse(src: &str) -> Result<Obj, Defer> {
         Some(o) => Ok(o),
         None => narrow(src),
     }
-}
-
-/// Yardımcı: `Value::Obj` sarmalayıcı.
-pub fn as_value(o: Obj) -> Value {
-    Value::Obj(o)
 }
 
 #[cfg(test)]
@@ -617,14 +686,65 @@ mod tests {
     #[test]
     fn fast_steps_aside_like_ts() {
         for src in [
-            "", "a: 1\na: 2", "a: ~", "a: Null", "a: TRUE", "a: 1.5", "a: 0x1f", "a: 007", "a: .inf", "a: -3", "a: +3",
-            "a: 12345678901234567", "a: b: c", "a: x # c", "# c\na: 1", "a: |\n  x", "a: >\n  x", "a: \"x\\ny\"",
-            "a: 'it''s'", "a: [x, y]", "a: {}", "a: &x 1", "a: *x", "a: !t x", "a: x\n  y: z", "\"a\": 1", "a:  x\t",
-            "a: \"x\n\n  y\"", "a: 'x\n  y'", "a:\n  -", "a:\n  - [x]", "__proto__: x", "a: @x", "a: `x`", "a: %x", "a: -",
-            "a: ? x", "a: \"unterminated", "a: x\n\nb: y", "a: \"x\" y", "a: x\n  b: c", "a: x\n  # c", "a: x\n  - y",
-            "a: 1\n  2", "a: null\n  x", "a: x\n\ty", "a:\n  b: 1\n   c: 2", "a:\n  b: 1\n  b: 2", "a:\n  b:\n    c: 1",
-            "a:\n  b: 1\n  - c", "a:\n  __proto__: 1", "a:\n  b: x\n    y", "null: x", "a:\n  null: 1", "a: x\r",
-            "a: x\u{2028}y", "a: .5", "a: 1e3", "a: 0o7",
+            "",
+            "a: 1\na: 2",
+            "a: ~",
+            "a: Null",
+            "a: TRUE",
+            "a: 1.5",
+            "a: 0x1f",
+            "a: 007",
+            "a: .inf",
+            "a: -3",
+            "a: +3",
+            "a: 12345678901234567",
+            "a: b: c",
+            "a: x # c",
+            "# c\na: 1",
+            "a: |\n  x",
+            "a: >\n  x",
+            "a: \"x\\ny\"",
+            "a: 'it''s'",
+            "a: [x, y]",
+            "a: {}",
+            "a: &x 1",
+            "a: *x",
+            "a: !t x",
+            "a: x\n  y: z",
+            "\"a\": 1",
+            "a:  x\t",
+            "a: \"x\n\n  y\"",
+            "a: 'x\n  y'",
+            "a:\n  -",
+            "a:\n  - [x]",
+            "__proto__: x",
+            "a: @x",
+            "a: `x`",
+            "a: %x",
+            "a: -",
+            "a: ? x",
+            "a: \"unterminated",
+            "a: x\n\nb: y",
+            "a: \"x\" y",
+            "a: x\n  b: c",
+            "a: x\n  # c",
+            "a: x\n  - y",
+            "a: 1\n  2",
+            "a: null\n  x",
+            "a: x\n\ty",
+            "a:\n  b: 1\n   c: 2",
+            "a:\n  b: 1\n  b: 2",
+            "a:\n  b:\n    c: 1",
+            "a:\n  b: 1\n  - c",
+            "a:\n  __proto__: 1",
+            "a:\n  b: x\n    y",
+            "null: x",
+            "a:\n  null: 1",
+            "a: x\r",
+            "a: x\u{2028}y",
+            "a: .5",
+            "a: 1e3",
+            "a: 0o7",
         ] {
             assert_eq!(fast_json(src), None, "{src:?}");
         }
@@ -636,12 +756,16 @@ mod tests {
     #[test]
     fn vectors_agree_with_ts() {
         let raw = include_str!("../testdata/frontmatter-vectors.json");
-        let Value::Arr(cases) = jparse(raw).expect("vektör dosyası") else { panic!("dizi değil") };
+        let Value::Arr(cases) = jparse(raw).expect("vektör dosyası") else {
+            panic!("dizi değil")
+        };
         assert!(cases.len() > 1000, "vektör sayısı {}", cases.len());
         let (mut fast_hits, mut narrow_hits) = (0, 0);
         for c in &cases {
             let Value::Obj(c) = c else { panic!() };
-            let Some(Value::Str(src)) = c.get("src") else { panic!() };
+            let Some(Value::Str(src)) = c.get("src") else {
+                panic!()
+            };
             let ts_fast = c.get("fast").filter(|v| **v != Value::Null).map(stringify);
             assert_eq!(fast_json(src), ts_fast, "fast {src:?}");
             if ts_fast.is_some() {
@@ -653,10 +777,20 @@ mod tests {
                     assert_eq!(stringify(&Value::Obj(o)), stringify(want), "narrow {src:?}");
                     narrow_hits += 1;
                 }
-                (Ok(o), _) => panic!("narrow kabul etti ama yaml etmedi {src:?}: {}", stringify(&Value::Obj(o))),
-                (Err(e), _) => assert!(matches!(e.code(), "yaml" | "record"), "{src:?}: {}", e.code()),
+                (Ok(o), _) => panic!(
+                    "narrow kabul etti ama yaml etmedi {src:?}: {}",
+                    stringify(&Value::Obj(o))
+                ),
+                (Err(e), _) => assert!(
+                    matches!(e.code(), "yaml" | "record"),
+                    "{src:?}: {}",
+                    e.code()
+                ),
             }
         }
-        assert!(fast_hits > 300 && narrow_hits > 300, "fast {fast_hits} narrow {narrow_hits}");
+        assert!(
+            fast_hits > 300 && narrow_hits > 300,
+            "fast {fast_hits} narrow {narrow_hits}"
+        );
     }
 }

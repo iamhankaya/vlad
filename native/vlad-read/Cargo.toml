@@ -16,6 +16,8 @@ path = "src/main.rs"
 # - libc = "0.2": yalnız statvfs (diskWarning boş alan, Node statfsSync eşdeğeri); cfg(unix) altında, Windows'ta da derlenir
 # nix YOK: push-guard nix'e koşulsuz bağlı olduğu için Windows'ta derlenmiyor (T20261128-19 spec), aynı hata tekrarlanmaz.
 # serde/serde_json YOK: JSON.stringify bayt eşliği için kendi json.rs.
+# Uygulama (T20261128-22): regex gerekmedi (eşleşmeler elle yazıldı); libc statfs + getpwuid_r (mod belirteci keyState) için.
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

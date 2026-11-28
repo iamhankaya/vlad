@@ -55,6 +55,7 @@ impl Env {
     }
 
     /// Test kurucusu: yalnız verilen anahtarlar.
+    #[cfg(test)]
     pub fn from_pairs(pairs: &[(&str, &str)]) -> Env {
         let mut e = Env::default();
         for (k, v) in pairs {
@@ -108,7 +109,13 @@ pub fn parse_iso_ms(s: &str) -> Option<i64> {
         }
         Some(part.iter().fold(0i64, |n, d| n * 10 + i64::from(d - b'0')))
     };
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
@@ -144,7 +151,8 @@ pub fn parse_iso_ms(s: &str) -> Option<i64> {
         }
         _ => return None,
     };
-    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59 {
+    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59
+    {
         return None;
     }
     let days = days_from_civil(y, mo, d);

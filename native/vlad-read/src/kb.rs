@@ -86,7 +86,8 @@ pub fn list_md_files(dir: &Path) -> Result<Vec<PathBuf>, Defer> {
 }
 
 pub fn read_text(file: &Path) -> Result<String, Defer> {
-    let meta = std::fs::symlink_metadata(file).map_err(|e| Defer::Io(format!("{}: {e}", file.display())))?;
+    let meta = std::fs::symlink_metadata(file)
+        .map_err(|e| Defer::Io(format!("{}: {e}", file.display())))?;
     if meta.file_type().is_symlink() {
         return Err(Defer::Symlink(file.display().to_string()));
     }
@@ -96,7 +97,10 @@ pub fn read_text(file: &Path) -> Result<String, Defer> {
 
 /// (frontmatter metni — `m[1] ?? ""`, gövde)
 pub fn split_doc(text: &str) -> Result<(String, String), DocError> {
-    let src = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
+    let src = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n");
     let s = src.as_bytes();
     if !src.starts_with("---\n") {
         return Err(DocError::NoFrontmatter);
@@ -130,8 +134,14 @@ pub fn split_doc(text: &str) -> Result<(String, String), DocError> {
 pub fn js_ws(c: char) -> bool {
     matches!(
         c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
-            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
     )
 }
 
@@ -191,7 +201,8 @@ fn fenced_lines(lines: &[&str]) -> Vec<bool> {
 pub fn get_section(body: &str, heading: &str) -> Option<String> {
     let lines: Vec<&str> = body.split('\n').collect();
     let fenced = fenced_lines(&lines);
-    let start = (0..lines.len()).find(|&i| !fenced[i] && lines[i].trim_end_matches(js_ws) == heading)?;
+    let start =
+        (0..lines.len()).find(|&i| !fenced[i] && lines[i].trim_end_matches(js_ws) == heading)?;
     let end = (start + 1..lines.len())
         .find(|&i| !fenced[i] && lines[i].starts_with("## "))
         .unwrap_or(lines.len());
@@ -245,7 +256,15 @@ mod tests {
         fs::create_dir_all(d.join("archive/2026-11")).unwrap();
         fs::create_dir_all(d.join("archive/2026-10")).unwrap();
         fs::create_dir_all(d.join("sub.md")).unwrap(); // dizin: canlıda listelenmez
-        for f in ["T2.md", "T1.md", "x.txt", "archive/2026-11/T0.md", "archive/2026-10/T3.md", "archive/2026-11/T2.md", "archive/note.md"] {
+        for f in [
+            "T2.md",
+            "T1.md",
+            "x.txt",
+            "archive/2026-11/T0.md",
+            "archive/2026-10/T3.md",
+            "archive/2026-11/T2.md",
+            "archive/note.md",
+        ] {
             fs::write(d.join(f), "x").unwrap();
         }
         #[cfg(unix)]
@@ -256,7 +275,16 @@ mod tests {
             .map(|p| p.strip_prefix(&d).unwrap().to_string_lossy().into_owned())
             .collect();
         // eşit adlar (T2) okuma sırasını korur: canlı önce
-        assert_eq!(got, ["archive/2026-11/T0.md", "T1.md", "T2.md", "archive/2026-11/T2.md", "archive/2026-10/T3.md"]);
+        assert_eq!(
+            got,
+            [
+                "archive/2026-11/T0.md",
+                "T1.md",
+                "T2.md",
+                "archive/2026-11/T2.md",
+                "archive/2026-10/T3.md"
+            ]
+        );
         assert!(list_md_files(&t.0.join("yok")).unwrap().is_empty());
     }
 
@@ -285,15 +313,31 @@ mod tests {
     #[test]
     fn split_doc_matches_front_regex() {
         let ok = |s: &str| split_doc(s).unwrap();
-        assert_eq!(ok("---\na: 1\n---\n\nbody\n"), ("a: 1".into(), "body\n".into()));
-        assert_eq!(ok("\u{feff}---\r\na: 1\r\n---  \r\nbody"), ("a: 1".into(), "body".into()));
+        assert_eq!(
+            ok("---\na: 1\n---\n\nbody\n"),
+            ("a: 1".into(), "body\n".into())
+        );
+        assert_eq!(
+            ok("\u{feff}---\r\na: 1\r\n---  \r\nbody"),
+            ("a: 1".into(), "body".into())
+        );
         assert_eq!(ok("---\n---\n\n\nb"), (String::new(), "\nb".into()));
         assert_eq!(ok("---\n---"), (String::new(), String::new()));
         assert_eq!(ok("---\n\n---\nb"), (String::new(), "b".into()));
         // tembel grup önce denenir: ikinci `---` satırı kazanır
         assert_eq!(ok("---\n---\nfoo\n---\nb"), ("---\nfoo".into(), "b".into()));
-        assert_eq!(ok("---\na\n---x\nb\n---\n"), ("a\n---x\nb".into(), String::new()));
-        for bad in ["", "--\n---\n", "---a\n---\n", "---\na: 1\n", " ---\n---\n", "---\na\n--- x\n"] {
+        assert_eq!(
+            ok("---\na\n---x\nb\n---\n"),
+            ("a\n---x\nb".into(), String::new())
+        );
+        for bad in [
+            "",
+            "--\n---\n",
+            "---a\n---\n",
+            "---\na: 1\n",
+            " ---\n---\n",
+            "---\na\n--- x\n",
+        ] {
             assert_eq!(split_doc(bad), Err(DocError::NoFrontmatter), "{bad:?}");
         }
     }
@@ -301,18 +345,36 @@ mod tests {
     #[test]
     fn get_section_matches_ts() {
         let body = "## Tanım\nx\n\n## İlerleme  \n- a\n```\n## Not\n```\n- b\n\n## Sorular\nq";
-        assert_eq!(get_section(body, "## İlerleme").as_deref(), Some("- a\n```\n## Not\n```\n- b"));
+        assert_eq!(
+            get_section(body, "## İlerleme").as_deref(),
+            Some("- a\n```\n## Not\n```\n- b")
+        );
         assert_eq!(get_section(body, "## Sorular").as_deref(), Some("q"));
         assert_eq!(get_section(body, "## Yok"), None);
         // kapanmamış çit hiçbir şeyi gizlemez
-        assert_eq!(get_section("## A\n```\n## B\nz", "## B").as_deref(), Some("z"));
+        assert_eq!(
+            get_section("## A\n```\n## B\nz", "## B").as_deref(),
+            Some("z")
+        );
         // ``` satırında ` geçen bilgi dizgisi çit açmaz; ~~~ ile ``` kapanmaz
-        assert_eq!(get_section("## A\n```a`b\n## B\nz", "## B").as_deref(), Some("z"));
-        assert_eq!(get_section("~~~\n## B\n```\n~~~\n## B\nz", "## B").as_deref(), Some("z"));
+        assert_eq!(
+            get_section("## A\n```a`b\n## B\nz", "## B").as_deref(),
+            Some("z")
+        );
+        assert_eq!(
+            get_section("~~~\n## B\n```\n~~~\n## B\nz", "## B").as_deref(),
+            Some("z")
+        );
         // kapanış satırında boşluk dışı içerik kapatmaz; \u{a0} JS trim'de boşluktur
-        assert_eq!(get_section("```\n## B\n``` x\n```\u{a0}\n## B\nz", "## B").as_deref(), Some("z"));
+        assert_eq!(
+            get_section("```\n## B\n``` x\n```\u{a0}\n## B\nz", "## B").as_deref(),
+            Some("z")
+        );
         // \r içeren satırda `.*` eşleşmez: çit değildir
         assert_eq!(get_section("```\r\n## B\nz", "## B").as_deref(), Some("z"));
-        assert_eq!(get_section("## B\n \u{3000}a\u{2028} ", "## B").as_deref(), Some("a"));
+        assert_eq!(
+            get_section("## B\n \u{3000}a\u{2028} ", "## B").as_deref(),
+            Some("a")
+        );
     }
 }
