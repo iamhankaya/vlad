@@ -736,6 +736,38 @@
   },
   {
    "path": [
+    "hunter",
+    "status"
+   ],
+   "json": true,
+   "console": {
+    "kind": "read"
+   }
+  },
+  {
+   "path": [
+    "hunter",
+    "install"
+   ],
+   "json": true,
+   "console": {
+    "kind": "none",
+    "reason": "servis kurulumu yalnız kullanıcının terminalinde ya da telefon onayıyla (TTY/VMT2 + mod yetkisi); uzaktan konsola verilmez"
+   }
+  },
+  {
+   "path": [
+    "hunter",
+    "uninstall"
+   ],
+   "json": true,
+   "console": {
+    "kind": "none",
+    "reason": "servis kurulumu yalnız kullanıcının terminalinde ya da telefon onayıyla (TTY/VMT2 + mod yetkisi); uzaktan konsola verilmez"
+   }
+  },
+  {
+   "path": [
     "audit",
     "skills"
    ],

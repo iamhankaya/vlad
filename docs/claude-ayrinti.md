@@ -44,7 +44,7 @@ Tamamı: `docs/commands.md` (her komutun davranış notları ve işçi/konsol po
 
 ## Telefon onayı (`vlad mode request`, karar 2026-11-20)
 
-Manifestteki her vlad komutu telefondan onaylanıp servis tarafından çalıştırılabilir (yalnız `node <cli> <argv>`; kabuk yok); `console: none` komutlar (`mode request|token`, `approver run|install|…`, `task close` …), `remote` ve `agent *` istenemez (izin kümesi: mode night|watch|off, install, setup, monitor install|uninstall); VMT2 yalnız bu korunan kümeye verilir; argv ntfy'ye düz gider (sır geçirme). Bildirimde tam argv görünür, onay tek kullanımlık ve 5 dk süreli; çalışan oturumu istek açamaz. Bu, kullanıcının telefondan verdiği açık onaydır; telefon onayı olmadan dış etkili eylem yine yapılmaz (`docs/uzaktan-onay.md`).
+Manifestteki her vlad komutu telefondan onaylanıp servis tarafından çalıştırılabilir (yalnız `node <cli> <argv>`; kabuk yok); `console: none` komutlar (`mode request|token`, `approver run|install|…`, `task close` …), `remote` ve `agent *` istenemez (izin kümesi: mode night|watch|off, install, setup, monitor install|uninstall, memwatch install|uninstall, hunter install|uninstall; ileride eklenen her daemon kurulum komutu da bu kümeye girmeli: `src/approver/request.ts` `PROTECTED_OPS`); VMT2 yalnız bu korunan kümeye verilir; argv ntfy'ye düz gider (sır geçirme). Bildirimde tam argv görünür, onay tek kullanımlık ve 5 dk süreli; çalışan oturumu istek açamaz. Bu, kullanıcının telefondan verdiği açık onaydır; telefon onayı olmadan dış etkili eylem yine yapılmaz (`docs/uzaktan-onay.md`).
 
 ## Push istisnaları (Yetki sınırları ayrıntısı)
 
