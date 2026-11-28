@@ -45,6 +45,16 @@ impl Obj {
     pub fn has(&self, k: &str) -> bool {
         self.0.iter().any(|(x, _)| x == k)
     }
+    /// JS `delete o[k]`
+    pub fn remove(&mut self, k: &str) {
+        self.0.retain(|(x, _)| x != k);
+    }
+    pub fn str(&self, k: &str) -> Option<&str> {
+        match self.get(k) {
+            Some(Value::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -12,6 +12,8 @@
 //!   ana sabitler; dakika sınırı kararsızlığı böyle kapanır (spec S10).
 //! - `VLAD_READ_TRACE=1`: defer nedenini stderr'e yaz (defer.rs).
 //! - `VLAD_READ_NODE`: node yürütücüsü (varsayılan `node`, PATH).
+//! - `VLAD_LOCAL_FILE`: yerel ayar dosyası (`src/fleet/state.ts` localFile; yalnız `self` okunur, anahtarlar okunmaz).
+//! - `VLAD_NO_NATIVE=1`: TS `emulatorWarning` süreç listesine bakmaz (`src/tasks/emulators.ts`); ikili de bakmaz.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -29,6 +31,8 @@ pub struct Env {
     pub node: Option<OsString>,
     /// `canonicalize(current_exe())` (symlink çözülmüş; VLAD_HOME yokken kök ve defer hedefi için).
     pub exe: Option<PathBuf>,
+    pub vlad_local_file: Option<OsString>,
+    pub no_native: bool,
 }
 
 impl Env {
@@ -45,6 +49,8 @@ impl Env {
             exe: std::env::current_exe()
                 .ok()
                 .map(|e| std::fs::canonicalize(&e).unwrap_or(e)),
+            vlad_local_file: s("VLAD_LOCAL_FILE"),
+            no_native: std::env::var_os("VLAD_NO_NATIVE").is_some_and(|v| v == "1"),
         }
     }
 
@@ -60,6 +66,8 @@ impl Env {
                 "VLAD_TEST_NOW" => e.test_now = Some((*v).into()),
                 "VLAD_READ_TRACE" => e.trace = *v == "1",
                 "VLAD_READ_NODE" => e.node = Some(v.into()),
+                "VLAD_LOCAL_FILE" => e.vlad_local_file = Some(v.into()),
+                "VLAD_NO_NATIVE" => e.no_native = *v == "1",
                 _ => panic!("Env::from_pairs: bilinmeyen anahtar {k}"),
             }
         }

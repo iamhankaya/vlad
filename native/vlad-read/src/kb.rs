@@ -199,18 +199,30 @@ pub fn get_section(body: &str, heading: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub mod testutil {
     use std::fs;
+    use std::path::{Path, PathBuf};
 
-    /// Testin kendi geçici dizini (süreç + ad; bitince silinir).
+    /// Testin kendi geçici dizini (sistem geçici dizini altında süreç + ad; bitince silinir).
     pub struct TempDir(pub PathBuf);
     impl TempDir {
         pub fn new(tag: &str) -> TempDir {
-            let d = std::env::temp_dir().join(format!("vlad-read-{tag}-{}", std::process::id()));
+            let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+            let d = base.join(format!("vlad-read-{tag}-{}", std::process::id()));
+            assert!(d.starts_with(&base));
             let _ = fs::remove_dir_all(&d);
             fs::create_dir_all(&d).unwrap();
             TempDir(d)
+        }
+        /// `rel` dosyasını (ara dizinleriyle) yazar.
+        pub fn write(&self, rel: &str, text: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, text).unwrap();
+            p
+        }
+        pub fn path(&self) -> &Path {
+            &self.0
         }
     }
     impl Drop for TempDir {
@@ -218,6 +230,13 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testutil::TempDir;
+    use super::*;
+    use std::fs;
 
     #[test]
     fn list_md_files_scans_live_and_archive_sorted_by_name() {
