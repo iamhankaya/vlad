@@ -95,6 +95,24 @@ describe("approver: mode request istemcisi", () => {
     }
   });
 
+  it("daemon kurulumları (memwatch/hunter install|uninstall) istek üretir; ek argümanlı biçim istemcide reddedilir; çalışan açamaz (T20261128-09)", async () => {
+    install();
+    for (const argv of [["memwatch", "install"], ["memwatch", "uninstall"], ["hunter", "install"], ["hunter", "uninstall"]]) {
+      let got: unknown = null;
+      const h = harness((cid) => { got = JSON.parse(readFileSync(join(approverDir(), "inbox", `${cid}.json`), "utf8")); return pendingAck(cid); });
+      const r = await requestApproval(argv[0]!, argv.slice(1), {}, h.deps);
+      expect(r.exit, argv.join(" ")).toBe(0);
+      expect(got).toMatchObject({ op: argv.join(" "), argv });
+      rmSync(join(approverDir(), "inbox", `${CID}.json`), { force: true });
+    }
+    await expect(requestApproval("hunter", ["install", "--repo", "/tmp/x"], {}, harness(pendingAck).deps)).rejects.toThrow(/^geçersiz işlem\/argüman: hunter install argüman almaz/);
+    await expect(requestApproval("memwatch", ["install", "--json"], {}, harness(pendingAck).deps)).rejects.toThrow(/^geçersiz işlem\/argüman: memwatch install argüman almaz/);
+    await expect(requestApproval("top", [], {}, harness(pendingAck).deps)).rejects.toThrow(/^geçersiz işlem\/argüman: bu komut uzaktan istenemez/);
+    process.env.VLAD_TASK_ID = "T20261128-99";
+    for (const p of ["memwatch", "hunter"]) await expect(requestApproval(p, ["install"], {}, harness(pendingAck).deps)).rejects.toThrow("çalışan oturumu uzaktan onay isteği yazamaz");
+    expect(readdirSync(join(approverDir(), "inbox"))).toEqual([]);
+  });
+
   it("ack gelmezse: ackWaitMs sonra inbox dosyası silinir ve 'yanıt vermiyor'", async () => {
     install();
     const h = harness(() => null);

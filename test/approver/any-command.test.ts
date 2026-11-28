@@ -8,7 +8,7 @@ const CID = "a".repeat(26);
 const mk = (argv: string[], op: string, over: Record<string, unknown> = {}) => ({ v: 1, cid: CID, op, argv, requestedAt: "2026-11-16T14:20:00+03:00", requester: "vlad-07", ...over });
 const reason = (raw: unknown) => { const r = validateRequest(raw); return r.ok ? "ok" : r.reason; };
 /** Bilinçli izin kümesi (açık liste): bunlar console:none olsa da istenebilir. */
-const ALLOW = ["mode night", "mode watch", "mode off", "install", "setup", "monitor install", "monitor uninstall"];
+const ALLOW = ["mode night", "mode watch", "mode off", "install", "setup", "monitor install", "monitor uninstall", "memwatch install", "memwatch uninstall", "hunter install", "hunter uninstall"];
 const blockedByManifest = (s: (typeof COMMANDS)[number]) => !ALLOW.includes(s.path.join(" ")) && (s.console.kind === "none" || ["remote", "agent"].includes(s.path[0]!));
 
 describe("approver: komut kapsamı manifestten türer", () => {
@@ -44,6 +44,15 @@ describe("approver: komut kapsamı manifestten türer", () => {
     expect(reason(mk(["task", "log", "T20261120-22", "a\nb"], "task log"))).toBe("control_char");
     expect(reason(mk(["task", "log", "T20261120-22", "--note", "x".repeat(100)], "task log"))).toBe("ok");
     expect(reason(mk(["mode", "night", "--note", "x".repeat(61)], "mode night"))).toBe("too_large");
+  });
+  it("daemon kurulumları (memwatch/hunter install|uninstall) istenebilir ama bayraksız: her ek argüman bad_flag (T20261128-09)", () => {
+    for (const p of ["memwatch install", "memwatch uninstall", "hunter install", "hunter uninstall"]) {
+      expect(reason(mk(p.split(" "), p)), p).toBe("ok");
+      for (const extra of [["--json"], ["--force"], ["x"], ["--repo", "/tmp/kotu"]]) expect(reason(mk([...p.split(" "), ...extra], p)), `${p} ${extra.join(" ")}`).toBe("bad_flag");
+    }
+    // küme dışı console:none kardeşler hâlâ engelli; salt okuma status serbest
+    for (const p of ["top", "approver install", "mode token"]) expect(reason(mk(p.split(" "), p)), p).toBe("not_allowlisted");
+    for (const p of ["memwatch status", "hunter status"]) expect(reason(mk(p.split(" "), p)), p).toBe("ok");
   });
   it("eski işlemlerin sıkı şemaları korunur", () => {
     expect(reason(mk(["mode", "night", "--bogus"], "mode night"))).toBe("bad_flag");

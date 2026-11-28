@@ -220,6 +220,17 @@
         "task launch --help",
         "task resume --help"
       ]
+    },
+    {
+      "id": "T20261128-09",
+      "keys": [
+        "(root) --help",
+        "hunter (bare)",
+        "hunter --help",
+        "hunter install --help",
+        "hunter uninstall --help",
+        "hunter status --help"
+      ]
     }
   ]
 }

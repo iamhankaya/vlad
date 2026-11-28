@@ -8,7 +8,7 @@ import { registerMemwatch, type MemwatchCliDeps } from "../../src/cli/groups/mem
 import { createKit } from "../../src/cli/kit.js";
 import type { CliCtx } from "../../src/cli/ctx.js";
 import type { MemwatchInstaller } from "../../src/memwatch/launchd.js";
-import { initKey, mintToken, setSecretDirForTests } from "../../src/mode/token.js";
+import { initKey, mintOpToken, mintToken, setSecretDirForTests } from "../../src/mode/token.js";
 import { makeHome } from "../helpers.js";
 
 class Exit extends Error { constructor(readonly code: number) { super(`exit ${code}`); } }
@@ -95,6 +95,22 @@ describe("vlad memwatch install / uninstall / status", () => {
     process.env.VLAD_MODE_TOKEN = mintToken(60_000);
     expect((await cli(["memwatch", "uninstall"], { installer: inst })).code).toBe(0);
     expect(calls).toEqual([["uninstall"]]);
+  });
+
+  it("phone approval path (T20261128-09): without a TTY only a single-use VMT2 bound to this argv passes", async () => {
+    initKey();
+    const calls: unknown[] = [];
+    const noTty = { installer: fakeInstaller(calls), isTTY: () => false };
+    const argvSaved = process.argv;
+    try {
+      process.argv = ["node", "vlad", "memwatch", "install"];
+      process.env.VLAD_MODE_TOKEN = mintOpToken(["memwatch", "uninstall"], 60_000);
+      expect((await cli(["memwatch", "install"], noTty)).err).toContain("argv uyuşmuyor");
+      process.env.VLAD_MODE_TOKEN = mintOpToken(["memwatch", "install"], 60_000);
+      const r = await cli(["memwatch", "install"], noTty);
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toHaveLength(1);
+    } finally { process.argv = argvSaved; delete process.env.VLAD_MODE_TOKEN; }
   });
 
   it("install refuses when the binary has not been built", async () => {

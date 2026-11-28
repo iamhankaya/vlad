@@ -69,6 +69,7 @@
     "clip status",
     "decision list",
     "finding list",
+    "hunter status",
     "idea list",
     "inbox count",
     "inbox list",
@@ -221,6 +222,13 @@
         "set"
       ],
       "kind": "write"
+    },
+    {
+      "path": [
+        "hunter",
+        "status"
+      ],
+      "kind": "read"
     },
     {
       "path": [

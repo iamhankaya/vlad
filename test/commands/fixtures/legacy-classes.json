@@ -67,6 +67,7 @@
   "clip status",
   "decision list",
   "finding list",
+  "hunter status",
   "idea list",
   "inbox count",
   "inbox list",
@@ -669,6 +670,13 @@
   {
    "path": [
     "memwatch",
+    "status"
+   ],
+   "kind": "read"
+  },
+  {
+   "path": [
+    "hunter",
     "status"
    ],
    "kind": "read"

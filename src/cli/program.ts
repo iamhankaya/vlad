@@ -25,6 +25,7 @@ import { registerMonitor } from "./groups/monitor.js";
 import { registerWorktree } from "./groups/worktree.js";
 import { registerHistory } from "./groups/history.js";
 import { registerMemwatch } from "./groups/memwatch.js";
+import { registerHunter } from "./groups/hunter.js";
 
 export { failWith, handleParseError, pendingHelpOf } from "./ctx.js";
 export type { CliCtx } from "./ctx.js";
@@ -57,5 +58,6 @@ export function buildProgram(ctx: CliCtx): Command {
   registerWorktree(program, kit);
   registerHistory(program, kit);
   registerMemwatch(program, kit);
+  registerHunter(program, kit);
   return program;
 }
