@@ -108,7 +108,7 @@ fn task_id(s: &str) -> bool {
         .is_some_and(|(d, n)| d.len() == 8 && digits(d) && n.len() >= 2 && digits(n))
 }
 /// `^[a-z][a-z0-9-]*$`
-fn slug_lower(s: &str) -> bool {
+pub fn slug_lower(s: &str) -> bool {
     s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
@@ -116,7 +116,7 @@ fn slug_lower(s: &str) -> bool {
 fn lower_dash(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
-fn project_slug(s: &str) -> bool {
+pub fn project_slug(s: &str) -> bool {
     lower_dash(s) && !s.starts_with('-')
 }
 /// `^F-[a-z0-9-]+-\d{3,}$`
