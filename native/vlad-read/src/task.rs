@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 pub struct Task {
     /// Frontmatter, YAML anahtar sırasıyla (JS `{...t.data}` sırası).
     pub data: Obj,
-    pub body: String,
+    /// `## İlerleme` bölümünün son boş olmayan satırı (task idle `last_log`). Gövdenin kendisi saklanmaz: gerçek kb'de
+    /// ~20 MB gövde bellekte kalıyordu (S14 RSS ≤20 MB).
+    pub last_log: Option<String>,
     pub file: PathBuf,
 }
 
@@ -61,16 +63,41 @@ pub fn load_all(kb: &KbPaths) -> Result<Vec<Task>, Defer> {
     if !files.is_empty() {
         crate::schema::check_pin(&kb.schemas, "task")?;
     }
-    let mut out = Vec::with_capacity(files.len());
-    for file in files {
-        let (data, body) = read_doc(&file)?;
-        crate::schema::validate_task(&data).map_err(|e| match e {
-            Defer::Time(d) => Defer::Time(format!("{}: {d}", file.display())),
-            e => Defer::Schema(format!("{}: {}", file.display(), e.detail())),
-        })?;
-        out.push(Task { data, body, file });
-    }
-    Ok(out)
+    // dosyalar ardışık parçalara bölünüp paralel okunur (gerçek kb ~1800 dosya/20 MB; S14 ≤40 ms); sonuçlar dosya
+    // sırasıyla birleşir, ilk hatalı dosya (sırayla) defer nedeni olur — tek iş parçacıklı sürümle aynı sonuç
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(4);
+    let chunk = files.len().div_ceil(threads).max(64);
+    let parts: Vec<Vec<Result<Task, Defer>>> = std::thread::scope(|s| {
+        let handles: Vec<_> = files
+            .chunks(chunk)
+            .map(|c| s.spawn(move || c.iter().map(|f| load_one(f.clone())).collect()))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    parts.into_iter().flatten().collect()
+}
+
+fn load_one(file: PathBuf) -> Result<Task, Defer> {
+    let (data, body) = read_doc(&file)?;
+    crate::schema::validate_task(&data).map_err(|e| match e {
+        Defer::Time(d) => Defer::Time(format!("{}: {d}", file.display())),
+        e => Defer::Schema(format!("{}: {}", file.display(), e.detail())),
+    })?;
+    let last_log = crate::kb::get_section(&body, "## İlerleme")
+        .unwrap_or_default()
+        .split('\n')
+        .rfind(|l| !l.is_empty())
+        .map(str::to_string);
+    Ok(Task {
+        data,
+        last_log,
+        file,
+    })
 }
 
 impl TaskFilter {
@@ -446,7 +473,20 @@ mod tests {
             ["T20261128-02"]
         );
         let t = &list_tasks(&h.kb, &f(Some("done"), None, None)).unwrap()[0];
-        assert_eq!(t.body, "b");
+        assert_eq!(t.last_log, None); // gövde "b": İlerleme bölümü yok
+                                      // bellek: gövde saklanmaz, yalnız `## İlerleme`'nin son dolu satırı (task idle `last_log`)
+        h.task(
+            "T20261128-05.md",
+            "T20261128-05",
+            "",
+            "## İlerleme\n- a\n- son\n\n## Sorular\nq",
+        );
+        let t5 = list_tasks(&h.kb, &TaskFilter::default()).unwrap();
+        let t5 = t5
+            .iter()
+            .find(|t| t.str_field("id") == Some("T20261128-05"))
+            .unwrap();
+        assert_eq!(t5.last_log.as_deref(), Some("- son"));
         // filtre dışındaki bozuk dosya da defer eder (TS uyarısı)
         h.task("T20261128-04.md", "T20261128-04", "state: nope", "");
         assert_eq!(

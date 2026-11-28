@@ -181,11 +181,7 @@ pub fn task_idle(minutes: u64, ctx: &Ctx) -> Result<String, Defer> {
         if idle < 0 || (idle as u64) < minutes {
             continue;
         }
-        let log = get_section(&t.body, "## İlerleme")
-            .unwrap_or_default()
-            .split('\n')
-            .rfind(|l| !l.is_empty())
-            .map_or(Value::Null, |l| Value::Str(l.to_string()));
+        let log = t.last_log.clone().map_or(Value::Null, Value::Str);
         let mut o = Obj::new();
         for k in ["id", "state", "project", "title"] {
             o.set(k, t.data.get(k).cloned().unwrap_or(Value::Null));
