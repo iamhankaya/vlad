@@ -6,6 +6,7 @@ import { workerState } from "../../agent/forward.js";
 import { addressWarning } from "../../agent/addr-check.js";
 import { selfName } from "../../fleet/state.js";
 import { loadConfig } from "../../kb/index.js";
+import { readNow } from "../../kb/test-clock.js"; // VLAD_TEST_NOW: vlad-read eşlik testi (T20261128-20)
 import { staleSummaryText, undigestedNote } from "../../projects/status.js";
 import { statusSummary } from "../../tasks/index.js";
 import { diskWarning, type DiskWarning } from "../../tasks/cleanup-merged.js";
@@ -50,7 +51,8 @@ export function registerStatus(program: Command, k: Kit): void {
   def(program, "status", "Aktif görevler; eski running görevleri stalled yapar", (o: Opts) => {
     // SessionStart hook: refresh a stale lint cache first (short timeout); a refresh that did not finish shows the old numbers as "eski"
     const lintStale = o.hook && o.summary && o.mark !== false ? refreshLintCacheIfStale({ canRun: () => ["brain", "off"].includes(workerState().kind) }).stale : false;
-    const s = statusSummary(loadConfig(), new Date(), undefined, undefined, { mark: o.mark !== false, remotePlans: o.remotePlans as RemoteStallPlan[] | undefined });
+    // VLAD_TEST_NOW yalnız yan etkisiz okumada: sızan değişken işaretlemeyi (markStale/expireMode) sahte saatle yazdıramaz
+    const s = statusSummary(loadConfig(), o.mark === false ? readNow() : new Date(), undefined, undefined, { mark: o.mark !== false, remotePlans: o.remotePlans as RemoteStallPlan[] | undefined });
     const disk = safeDiskWarning(!!o.hook); // F-vlad-375
     const emu = safeEmulatorWarning(s.active.map((t) => t.data.id)); // F-vlad-384
     if (o.summary) {

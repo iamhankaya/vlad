@@ -3,7 +3,10 @@
 //   node scripts/build-native.mjs              → push-guard (varsayılan; eski davranış) → dist/hooks/push-guard (TS kancasının yanı;
 //                                                ikili <home>/dist/hooks/ konumundan VLAD kökünü çözer)
 //   node scripts/build-native.mjs memwatch     → bellek bekçisi (T20261128-06) → dist/bin/memwatch (`vlad top`, `vlad memwatch install`)
-//   node scripts/build-native.mjs all          → ikisi
+//   node scripts/build-native.mjs vlad-read    → salt okuma sıcak yolları (D-vlad-094, T20261128-20) → dist/bin/vlad-read
+//                                                (VLAD_HOME yoksa kökü kendi <kod>/dist/bin/ konumundan çözer; defer hep
+//                                                kendi <kod>/dist/cli.js'ine, VLAD_HOME'a değil)
+//   node scripts/build-native.mjs all          → hepsi
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +16,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CRATES = {
   "push-guard": { dir: join(root, "native", "push-guard"), out: join(root, "dist", "hooks") },
   memwatch: { dir: join(root, "native", "memwatch"), out: join(root, "dist", "bin") },
+  "vlad-read": { dir: join(root, "native", "vlad-read"), out: join(root, "dist", "bin") },
 };
 
 const args = process.argv.slice(2);

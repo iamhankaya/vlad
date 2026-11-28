@@ -779,10 +779,10 @@ export function statusSummary(
   if (mark) try { expireMode(now); } catch { /* a locked mode.json must not take the startup summary down */ } // an elapsed window is reported once, then cleared
   const dirty = kbDirtyOnWorker(cfg);
   // the rest only reads: one listing + one stat per file for the summary, countOpenSevere and every project's status (T20261126-25)
-  return withReadSnapshot(() => summaryReads(newlyStalled, mode, dirty));
+  return withReadSnapshot(() => summaryReads(newlyStalled, mode, dirty, now));
 }
 
-function summaryReads(newlyStalled: string[], mode: string | null, dirty: KbDirty | null): ReturnType<typeof statusSummary> {
+function summaryReads(newlyStalled: string[], mode: string | null, dirty: KbDirty | null, now: Date): ReturnType<typeof statusSummary> {
   const tasks = listTasks();
   const counts = Object.fromEntries(ALL_STATES.map((s) => [s, 0])) as Record<TaskState, number>;
   for (const t of tasks) counts[t.data.state]++;
@@ -798,7 +798,7 @@ function summaryReads(newlyStalled: string[], mode: string | null, dirty: KbDirt
     openSevereFindings: countOpenSevere(),
     mode,
     pendingDigest: (() => { try { return countPending(); } catch { return 0; } })(),
-    staleSummaries: (() => { try { return staleSummaries(); } catch { return []; } })(),
+    staleSummaries: (() => { try { return staleSummaries(now); } catch { return []; } })(), // same clock as the rest of the summary (vlad-read parity, T20261128-20)
     ...(dirty ? { kbDirty: dirty } : {}), // absent when clean: single-machine JSON stays byte-identical (K4 golden)
     kbLint: readLintCache(), // last full `kb lint` run; the startup hook never lints (~75 s on a large kb)
   };
