@@ -152,6 +152,147 @@ pub fn is_index_key(k: &str) -> bool {
     k.parse::<u64>().is_ok_and(|n| n < 4_294_967_295)
 }
 
+/// `JSON.parse` dilbilgisi tanıyıcısı (ECMA-404; değer üretmez, derinlik sınırı yok): `parse` başarısız olduğunda
+/// girdinin kesin geçersiz mi (TS `catch` yolu) yoksa yalnız alt küme dışı mı (defer) olduğunu ayırır.
+pub fn is_valid(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    let mut i = 0;
+    let ws = |i: &mut usize| {
+        while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\n' | b'\r') {
+            *i += 1;
+        }
+    };
+    let digits = |i: &mut usize| {
+        let s = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i > s
+    };
+    // kapsayıcı yığını: b'[' ya da b'{'
+    let mut stack: Vec<u8> = Vec::new();
+    loop {
+        ws(&mut i);
+        // bir değer bekleniyor
+        match b.get(i) {
+            Some(b'{') | Some(b'[') => {
+                let open = b[i];
+                i += 1;
+                ws(&mut i);
+                let close = if open == b'{' { b'}' } else { b']' };
+                if b.get(i) == Some(&close) {
+                    i += 1;
+                } else {
+                    stack.push(open);
+                    if open == b'{' && !key(b, &mut i, &ws) {
+                        return false;
+                    }
+                    continue;
+                }
+            }
+            Some(b'"') => {
+                if !string(b, &mut i) {
+                    return false;
+                }
+            }
+            Some(b't') if b[i..].starts_with(b"true") => i += 4,
+            Some(b'f') if b[i..].starts_with(b"false") => i += 5,
+            Some(b'n') if b[i..].starts_with(b"null") => i += 4,
+            Some(b'-' | b'0'..=b'9') => {
+                if b[i] == b'-' {
+                    i += 1;
+                }
+                match b.get(i) {
+                    Some(b'0') => i += 1,
+                    Some(b'1'..=b'9') => {
+                        digits(&mut i);
+                    }
+                    _ => return false,
+                }
+                if b.get(i) == Some(&b'.') {
+                    i += 1;
+                    if !digits(&mut i) {
+                        return false;
+                    }
+                }
+                if matches!(b.get(i), Some(b'e' | b'E')) {
+                    i += 1;
+                    if matches!(b.get(i), Some(b'+' | b'-')) {
+                        i += 1;
+                    }
+                    if !digits(&mut i) {
+                        return false;
+                    }
+                }
+            }
+            _ => return false,
+        }
+        // değer bitti: kapanışlar ve ayırıcı
+        loop {
+            ws(&mut i);
+            let Some(&top) = stack.last() else {
+                return i == b.len();
+            };
+            let close = if top == b'{' { b'}' } else { b']' };
+            match b.get(i) {
+                Some(b',') => {
+                    i += 1;
+                    if top == b'{' && !key(b, &mut i, &ws) {
+                        return false;
+                    }
+                    break;
+                }
+                Some(c) if *c == close => {
+                    i += 1;
+                    stack.pop();
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// `ws "anahtar" ws :` (nesne öğesi başı)
+fn key(b: &[u8], i: &mut usize, ws: &dyn Fn(&mut usize)) -> bool {
+    ws(i);
+    if b.get(*i) != Some(&b'"') || !string(b, i) {
+        return false;
+    }
+    ws(i);
+    if b.get(*i) != Some(&b':') {
+        return false;
+    }
+    *i += 1;
+    true
+}
+
+/// `"…"`: U+0000–U+001F ham olamaz; kaçışlar `" \ / b f n r t uXXXX` (tek vekil geçerli).
+fn string(b: &[u8], i: &mut usize) -> bool {
+    *i += 1;
+    while let Some(&c) = b.get(*i) {
+        *i += 1;
+        match c {
+            b'"' => return true,
+            0..=0x1f => return false,
+            b'\\' => match b.get(*i) {
+                Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => *i += 1,
+                Some(b'u') => {
+                    if !b
+                        .get(*i + 1..*i + 5)
+                        .is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
+                    {
+                        return false;
+                    }
+                    *i += 5;
+                }
+                _ => return false,
+            },
+            _ => {}
+        }
+    }
+    false
+}
+
 const MAX_DEPTH: usize = 64;
 const MAX_SAFE: i64 = 9_007_199_254_740_991;
 
@@ -354,6 +495,89 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_valid_matches_json_parse() {
+        // beklenenler: node, `try { JSON.parse(c); true } catch { false }`
+        let cases: &[(&str, bool)] = &[
+            ("{}", true),
+            ("[]", true),
+            ("{oops", false),
+            ("", false),
+            (" ", false),
+            ("null", true),
+            ("1", true),
+            ("-0", true),
+            ("1.5", true),
+            ("1e5", true),
+            ("1E+5", true),
+            ("1e", false),
+            ("01", false),
+            ("-", false),
+            (".5", false),
+            ("1.", false),
+            ("+1", false),
+            ("0x1", false),
+            ("\"a\"", true),
+            ("\"\\u00e7\"", true),
+            ("\"\\ud800\"", true),
+            ("\"\\x41\"", false),
+            ("\"\\'\"", false),
+            ("\"\\/\"", true),
+            ("\"a\tb\"", false),
+            ("\"\\u12\"", false),
+            ("{\"a\":1,}", false),
+            ("[1,]", false),
+            ("[1 2]", false),
+            ("{\"a\" 1}", false),
+            ("{a:1}", false),
+            ("{'a':1}", false),
+            ("[1]]", false),
+            ("{\"a\":1}}", false),
+            ("\u{feff}{}", false),
+            ("{}\u{a0}", false),
+            (" \t\n\r{} \r\n", true),
+            ("true", true),
+            ("True", false),
+            ("nul", false),
+            ("nulll", false),
+            ("[true,false,null]", true),
+            ("{\"a\":{\"b\":[1,{\"c\":\"d\"}]}}", true),
+            ("[[[[[[[[]]]]]]]]", true),
+            ("[[[", false),
+            ("]", false),
+            ("{\"__proto__\":1}", true),
+            ("{\"a\":1,\"a\":2}", true),
+            ("\"\u{2028}\"", true),
+            ("\"\u{0}\"", false),
+            ("\"\u{1f}\"", false),
+            ("\"\u{7f}\"", true),
+            ("[1e400]", true),
+            ("123456789012345678901234567890", true),
+            ("{,}", false),
+            ("[,1]", false),
+            ("{\"a\":}", false),
+            ("{\"a\"}", false),
+            ("\"unterminated", false),
+            ("\"a\\", false),
+            ("/* c */{}", false),
+            ("{} //", false),
+            ("NaN", false),
+            ("Infinity", false),
+            ("-Infinity", false),
+            ("[-]", false),
+            ("[-a]", false),
+            ("1e+", false),
+            ("1.e5", false),
+            ("[.1]", false),
+        ];
+        for (c, want) in cases {
+            assert_eq!(is_valid(c), *want, "{c:?}");
+        }
+        let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+        assert!(is_valid(&deep));
+        assert!(parse(&deep).is_err()); // alt küme dışı ama geçerli → çağıran defer eder
+    }
 
     #[test]
     fn stringify_matches_json_stringify_vectors() {

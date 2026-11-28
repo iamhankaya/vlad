@@ -51,6 +51,10 @@ fn run(args: &[String], env: &Env) -> Result<String, Defer> {
     let inv = cli::parse(args)?;
     let home = paths::vlad_home(env)?;
     let cfg = paths::read_config_layers(&home)?;
+    // iletilmiş çağrı (beyin → işçi Agent'ı): TS yerelde koşar; işçi makinesinde hız kazancı yok, node'a bırak
+    if env.vlad_forwarded && cfg.raw.has("machines") {
+        return Err(Defer::Forward("iletilmiş çağrı (VLAD_FORWARDED)".into()));
+    }
     match paths::worker_state(&home, env, &cfg)? {
         paths::WorkerKind::Off | paths::WorkerKind::Brain => {}
         k => return Err(Defer::Forward(format!("{k:?}"))),
@@ -105,5 +109,43 @@ fn main() -> ExitCode {
             // kırpma yok: Windows'ta negatif NTSTATUS (node çökmesi) 0'a inmesin; çocuğun kodu olduğu gibi
             std::process::exit(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kb::testutil::TempDir;
+
+    #[test]
+    fn forwarded_call_with_machines_defers_forward() {
+        let t = TempDir::new("main");
+        let home = t.path().to_str().unwrap().to_string();
+        std::fs::create_dir_all(t.path().join("kb/tasks")).unwrap();
+        let schemas = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        std::fs::create_dir_all(t.path().join("schemas")).unwrap();
+        for k in ["config", "task"] {
+            let f = format!("{k}.schema.json");
+            std::fs::copy(schemas.join(&f), t.path().join("schemas").join(&f)).unwrap();
+        }
+        let args: Vec<String> = ["task", "list", "--json"].map(String::from).to_vec();
+        let run_with = |cfg: &str, pairs: &[(&str, &str)]| {
+            t.write("vlad.config.json", cfg);
+            let mut p = vec![("VLAD_HOME", home.as_str())];
+            p.extend_from_slice(pairs);
+            run(&args, &Env::from_pairs(&p)).map_err(|e| e.code())
+        };
+        let machines =
+            r#"{"brain":"mac","machines":[{"name":"mac","os":"darwin","agent":{"port":7777}}]}"#;
+        assert!(run_with("{}", &[("VLAD_FORWARDED", "1")]).is_ok());
+        assert!(run_with(machines, &[("VLAD_MACHINE", "mac")]).is_ok());
+        // iletilmiş çağrı işçide koşar (TS yerelde çalışır): ikili node'a bırakır
+        assert_eq!(
+            run_with(
+                machines,
+                &[("VLAD_MACHINE", "mac"), ("VLAD_FORWARDED", "1")]
+            ),
+            Err("forward")
+        );
     }
 }

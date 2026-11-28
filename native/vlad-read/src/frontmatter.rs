@@ -22,6 +22,8 @@ use crate::json::{Obj, Value};
 fn is_odd(c: char) -> bool {
     matches!(c, '\0'..='\x08' | '\x0a'..='\x1f' | '\x7f'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{feff}')
 }
+/// Unicode satır/paragraf ayırıcı (yaml@2 için içerik karakteri; JS regex `.` için satır sonu).
+const LINE_SEPS: [char; 2] = ['\u{2028}', '\u{2029}'];
 fn has_odd(s: &str) -> bool {
     s.chars().any(is_odd)
 }
@@ -395,7 +397,8 @@ impl<'a> Narrow<'a> {
             return Err(yaml_defer("ayrılmış ya da yinelenen anahtar", i));
         }
         let rest = &text[n + 1..];
-        let (value, next) = if rest.is_empty() {
+        // `key:` ve `key:   ` aynı (yaml: değer yok → iç içe yapı ya da null; S3 `worktree: `)
+        let (value, next) = if rest.trim_end_matches(' ').is_empty() {
             self.block_value(i + 1, indent, depth)?
         } else {
             let r = rest
@@ -474,7 +477,18 @@ impl<'a> Narrow<'a> {
             if continues(next) {
                 return Err(yaml_defer("tırnak sonrası devam", next));
             }
+            // U+2028/9: yaml@2 tek satırlık tırnaklı skalerde sıradan içerik; katlanan çok satırlıda emin değiliz
+            if next > i + 1 && self.lines[i..next].iter().any(|l| l.contains(LINE_SEPS)) {
+                return Err(yaml_defer("çok satırlı tırnakta U+2028/9", i));
+            }
             return Ok((Value::Str(s), next));
+        }
+        if self.lines[i].contains(LINE_SEPS)
+            || (i + 1..self.lines.len())
+                .take_while(|j| continues(*j))
+                .any(|j| self.lines[j].contains(LINE_SEPS))
+        {
+            return Err(yaml_defer("tırnaksız değerde U+2028/9", i));
         }
         let first = r.chars().next().unwrap_or(' ');
         let second = r.chars().nth(1);
@@ -503,9 +517,10 @@ impl<'a> Narrow<'a> {
         }
         let v = parts.join(" ");
         let value = match v.as_str() {
-            "null" => Value::Null,
-            "true" => Value::Bool(true),
-            "false" => Value::Bool(false),
+            // yaml@2 core şeması: null = ~|null|Null|NULL, bool = true|True|TRUE|false|False|FALSE (S3: `~` null)
+            "null" | "~" | "Null" | "NULL" => Value::Null,
+            "true" | "True" | "TRUE" => Value::Bool(true),
+            "false" | "False" | "FALSE" => Value::Bool(false),
             s if is_safe_int_text(s) => int_value(s),
             s if core_special(s) => return Err(yaml_defer("core schema özel değeri", i)),
             _ => Value::Str(v),
@@ -611,9 +626,10 @@ impl<'a> Narrow<'a> {
 
 /// 2. katman (yalnız `fast` None verdiğinde çağrılır).
 pub fn narrow(src: &str) -> Result<Obj, Defer> {
+    // U+2028/9 burada geçer; yalnız tek satırlık tırnaklı skalerde kabul edilir (`inline`), başka her yerde defer
     if let Some(c) = src
         .chars()
-        .find(|c| (*c != '\n' && is_odd(*c)) || *c == '\t')
+        .find(|c| (*c != '\n' && !LINE_SEPS.contains(c) && is_odd(*c)) || *c == '\t')
     {
         return Err(Defer::Yaml(format!(
             "desteklenmeyen karakter U+{:04X}",

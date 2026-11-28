@@ -66,6 +66,48 @@
 {"src":"a:\n  - x\nb:\n  c: 1","fast":{"a":["x"],"b":{"c":1}},"yaml":{"a":["x"],"b":{"c":1}}},
 {"src":"a: x\n  ~y","fast":{"a":"x ~y"},"yaml":{"a":"x ~y"}},
 {"src":"a: x\n  1","fast":null,"yaml":{"a":"x 1"}},
+{"src":"a: ","fast":null,"yaml":{"a":null}},
+{"src":"a:   ","fast":null,"yaml":{"a":null}},
+{"src":"a: \nb: 1","fast":null,"yaml":{"a":null,"b":1}},
+{"src":"a: \n  - x","fast":null,"yaml":{"a":["x"]}},
+{"src":"a: \n- x","fast":null,"yaml":{"a":["x"]}},
+{"src":"a:  \n  b: 1","fast":null,"yaml":{"a":{"b":1}}},
+{"src":"a:\n  b: \n  c: 1","fast":null,"yaml":{"a":{"b":null,"c":1}}},
+{"src":"a:\n  - \n","fast":null,"yaml":{"a":[null]}},
+{"src":"a: \n  x","fast":null,"yaml":{"a":"x"}},
+{"src":"a: ~\n  x","fast":null,"yaml":{"a":"~ x"}},
+{"src":"a: \"x y\"","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: 'x y'","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: x y","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: \" \"","fast":null,"yaml":{"a":" "}},
+{"src":"a: \"x   \"","fast":null,"yaml":{"a":"x   "}},
+{"src":"a: \"x \n  y\"","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a: \"x\n   y\"","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a: 'x \n  y'","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a:\n  - \"x y\"","fast":null,"yaml":{"a":["x y"]}},
+{"src":"a:\n  b: \"x \"","fast":null,"yaml":{"a":{"b":"x "}}},
+{"src":"a: \"x\\ y\"","fast":null,"yaml":null},
+{"src":"a: \"x\\L \"","fast":null,"yaml":{"a":"x  "}},
+{"src":"a : 1","fast":null,"yaml":{"a ":1}},
+{"src":"a: 1\n ","fast":null,"yaml":null},
+{"src":"a: \"q\" ","fast":null,"yaml":null},
+{"src":"title: \"satır ayırıcı\"\nb: null","fast":null,"yaml":{"title":"satır ayırıcı","b":null}},
+{"src":"a: \"x y\"","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: 'x y'","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: x y","fast":null,"yaml":{"a":"x y"}},
+{"src":"a: \" \"","fast":null,"yaml":{"a":" "}},
+{"src":"a: \"x   \"","fast":null,"yaml":{"a":"x   "}},
+{"src":"a: \"x \n  y\"","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a: \"x\n   y\"","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a: 'x \n  y'","fast":null,"yaml":{"a":"x  y"}},
+{"src":"a:\n  - \"x y\"","fast":null,"yaml":{"a":["x y"]}},
+{"src":"a:\n  b: \"x \"","fast":null,"yaml":{"a":{"b":"x "}}},
+{"src":"a: \"x\\ y\"","fast":null,"yaml":null},
+{"src":"a: \"x\\L \"","fast":null,"yaml":{"a":"x  "}},
+{"src":"a : 1","fast":null,"yaml":{"a ":1}},
+{"src":"a: 1\n ","fast":null,"yaml":null},
+{"src":"a: \"q\" ","fast":null,"yaml":null},
+{"src":"title: \"satır ayırıcı\"\nb: null","fast":null,"yaml":{"title":"satır ayırıcı","b":null}},
 {"src":"k0: 741\nk1: null\nk2: ü @w 'tırnak' {y} @w [x] - ğ `b`\nk3: \"ok, @w \\\"çift\\\" uzun `b` %z {y} - [x] uzun İ 'tırnak' ve: ğ `b` `b` ö\"","fast":null,"yaml":{"k0":741,"k1":null,"k2":"ü @w 'tırnak' {y} @w [x] - ğ `b`","k3":"ok, @w \"çift\" uzun `b` %z {y} - [x] uzun İ 'tırnak' ve: ğ `b` `b` ö"}},
 {"src":"k0:\n  - a:b \"çift\" 'tırnak' `b` kısa - ş İ [x] ok, %z \"çift\" - ğ - `b` uzun ü\n  - x\nk1: []\nk2: null","fast":{"k0":["a:b \"çift\" 'tırnak' `b` kısa - ş İ [x] ok, %z \"çift\" - ğ - `b` uzun ü","x"],"k1":[],"k2":null},"yaml":{"k0":["a:b \"çift\" 'tırnak' `b` kısa - ş İ [x] ok, %z \"çift\" - ğ - `b` uzun ü","x"],"k1":[],"k2":null}},
 {"src":"k0: \"%z ö ok, @w ü {y} # İ ü ü başka \\\"çift\\\" # uzun ve: a:b ş \\\"çift\\\" @w -\n  'tırnak' `b` a:b\"\nk1: \"a:b ve: ğ # - ı ve:\"\nk2:\n  - \"`b` {y} @w ö [x] ç uzun @w\"\n  - x\nk3: false","fast":null,"yaml":{"k0":"%z ö ok, @w ü {y} # İ ü ü başka \"çift\" # uzun ve: a:b ş \"çift\" @w - 'tırnak' `b` a:b","k1":"a:b ve: ğ # - ı ve:","k2":["`b` {y} @w ö [x] ç uzun @w","x"],"k3":false}},
@@ -956,7 +998,6 @@
 {"src":"a: .-\"[%%.]\t\n]1","fast":null,"yaml":null},
 {"src":"a:\n  #1\\&[\n1","fast":null,"yaml":null},
 {"src":"a: \n  - ?1 \n- b: true","fast":null,"yaml":null},
-{"src":"a:   ","fast":null,"yaml":{"a":null}},
 {"src":"a: :]0`#-\n  *,İ'ş","fast":null,"yaml":{"a":":]0`#- *,İ'ş"}},
 {"src":"a:\n  c:|-\n  İ\n}","fast":null,"yaml":null},
 {"src":"a: {  ~\t-\\,\n\t%","fast":null,"yaml":null},
@@ -3459,7 +3500,6 @@
 {"src":"a:\n  b: \"\\t\\_","fast":null,"yaml":null},
 {"src":"a:\n  - k: \"\\e\\ud800\\e\nz: 1","fast":null,"yaml":null},
 {"src":"a:\n- \"1''--- \nz: 1","fast":null,"yaml":null},
-{"src":"a:\n  - \n","fast":null,"yaml":{"a":[null]}},
 {"src":"a: \\e\\u00e7? \\n\nz: 1","fast":{"a":"\\e\\u00e7? \\n","z":1},"yaml":{"a":"\\e\\u00e7? \\n","z":1}},
 {"src":"a:\n  - k: \"[]x \\_~\\\\:~\"","fast":null,"yaml":{"a":[{"k":"[]x  ~\\:~"}]}},
 {"src":"a:\n  b: \"\\q\\/\n  ? \\0#\"","fast":null,"yaml":null},

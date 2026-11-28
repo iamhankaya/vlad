@@ -54,6 +54,13 @@ export function buildVectors(fastFrontmatter, yaml) {
     "a: x\n  y", "a: x \n  y", "a: x\n\t y", "a: x\n  y\n  z", "a: \"x \n  y \"", "a: \"x\n  y\n  z\"", "a: x\n  y\nb: 1",
     "a:\n  b: 1", "a:\n  b: on\n  c: \"q\"\nd: e", "a:\n  - x\nb:\n  c: 1", "a: x\n  ~y", "a: x\n  1",
   );
+  // 1a. değersiz anahtar + sonda boşluk (kabul S3 `worktree: `)
+  srcs.push("a: ", "a:   ", "a: \nb: 1", "a: \n  - x", "a: \n- x", "a:  \n  b: 1", "a:\n  b: \n  c: 1", "a:\n  - \n", "a: \n  x", "a: ~\n  x");
+  // 1a. Unicode satır/paragraf ayırıcı (T20261128-22: kabul üreteci başlıkları JSON.stringify ile çift tırnaklı yazar)
+  for (const c of [String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
+    srcs.push(`a: "x${c}y"`, `a: 'x${c}y'`, `a: x${c}y`, `a: "${c}"`, `a: "x ${c} "`, `a: "x${c}\n  y"`, `a: "x\n  ${c}y"`, `a: 'x${c}\n  y'`,
+      `a:\n  - "x${c}y"`, `a:\n  b: "x${c}"`, `a: "x\\${c}y"`, `a: "x\\L${c}"`, `a${c}: 1`, `a: 1\n${c}`, `a: "q"${c}`, `title: "satır${c}ayırıcı"\nb: null`);
+  }
   // 1b. aynı tohumla stringify fuzz'ı ve riskli alfabe fuzz'ı
   {
     const words = "kısa uzun ve: başka 'tırnak' \"çift\" - # ok, [x] {y} %z @w `b` a:b ı İ ş ğ ü ö ç".split(" ");

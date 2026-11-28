@@ -101,6 +101,29 @@ fn date_time(s: &str) -> bool {
     crate::env::parse_iso_ms(s).is_some()
 }
 
+/// G dışı ama tarih biçimli (`YYYY-MM-DD?hh:mm:ss…`): ajv kabul edebilir → kesin ret değil, `Defer::Time`.
+fn unsure_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    !date_time(s)
+        && b.len() >= 19
+        && b.iter().enumerate().take(19).all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => matches!(c, b'T' | b't' | b' '),
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+}
+/// Tarih alanlarından biri belirsizse doğrulama sonucu ne olursa olsun `Defer::Time` (çağıran atlamasın, defer etsin).
+fn check_dates(data: &Obj, kind: &str, fields: &[&str]) -> Result<(), Defer> {
+    match fields
+        .iter()
+        .find(|f| matches!(data.get(f), Some(Value::Str(s)) if unsure_date(s)))
+    {
+        Some(f) => Err(Defer::Time(format!("{kind}: {f} G dışı tarih"))),
+        None => Ok(()),
+    }
+}
+
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -229,6 +252,11 @@ const TASK_PROPS: &[(&str, Check)] = &[
 
 /// Ajv'nin geçirdiği görev → Ok; diğer her şey `Defer::Schema(<dosya adı ya da alan>)`.
 pub fn validate_task(data: &Obj) -> Result<(), Defer> {
+    check_dates(
+        data,
+        "task",
+        &["created", "updated", "digested", "machine_reserved"],
+    )?;
     object(data, "task", TASK_REQUIRED, TASK_PROPS)?;
     // if model === "opus" then model_reason: string, minLength 1 (ajv ucs2length: boş değil yeter)
     if matches!(data.get("model"), Some(Value::Str(m)) if m == "opus")
@@ -240,6 +268,7 @@ pub fn validate_task(data: &Obj) -> Result<(), Defer> {
 }
 
 pub fn validate_finding(data: &Obj) -> Result<(), Defer> {
+    check_dates(data, "finding", &["created", "updated", "fixed"])?;
     object(
         data,
         "finding",
@@ -273,6 +302,7 @@ pub fn validate_finding(data: &Obj) -> Result<(), Defer> {
 }
 
 pub fn validate_project(data: &Obj) -> Result<(), Defer> {
+    check_dates(data, "project", &["last_activity", "last_scanned"])?;
     object(
         data,
         "project",
@@ -553,6 +583,7 @@ mod tests {
         };
         let mut agree_ok = 0;
         let mut agree_config = 0;
+        let mut unsure = 0;
         for c in &cases {
             let Value::Obj(c) = c else { panic!() };
             let (Some(Value::Str(kind)), Some(Value::Obj(data)), Some(Value::Bool(ok))) =
@@ -577,16 +608,25 @@ mod tests {
             match (got, ok) {
                 (Ok(()), true) => agree_ok += 1,
                 (Ok(()), false) => panic!("Rust geçirdi, ajv reddetti: {kind} {shown}"),
+                // `schema` = kesin ret (çağıran TS gibi atlayabilir); ajv'nin geçirdiği G dışı tarih yalnız `time` olabilir
                 (Err(e), true) => {
-                    assert_eq!(e.code(), "schema");
+                    assert_eq!(
+                        e.code(),
+                        "time",
+                        "ajv geçirdi, Rust kesin reddetti: {kind} {shown}"
+                    );
                     assert!(
                         OUT_OF_G.iter().any(|d| shown.contains(d)),
                         "ajv geçirdi, Rust reddetti: {kind} {shown}"
                     );
+                    unsure += 1;
                 }
-                (Err(e), false) => assert_eq!(e.code(), "schema"),
+                (Err(e), false) => {
+                    assert!(matches!(e.code(), "schema" | "time"), "{kind} {shown}");
+                }
             }
         }
+        assert!(unsure > 0, "G dışı tarih vektörü time ile defer etmeli");
         assert!(agree_ok > 750, "geçerli eşleşme {agree_ok}");
         assert!(agree_config > 150, "config geçerli vektör {agree_config}");
     }

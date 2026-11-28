@@ -309,7 +309,13 @@ fn read_json(file: &Path, what: &str) -> Result<Option<Value>, Defer> {
         return Ok(None);
     };
     let text = String::from_utf8(raw).map_err(|_| Defer::Utf8(file.display().to_string()))?;
-    let v = crate::json::parse(&text).map_err(|e| Defer::Kb(format!("{what}: {e:?}")))?;
+    // Dört çağıranın (inbox, mode, digest-pending, kb-lint) TS'i JSON.parse hatasını "dosya yok" gibi yutar: kesin
+    // geçersiz → None; geçerli ama alt küme dışı → defer
+    let v = match crate::json::parse(&text) {
+        Ok(v) => v,
+        Err(_) if !crate::json::is_valid(&text) => return Ok(None),
+        Err(e) => return Err(Defer::Kb(format!("{what}: {e:?}"))),
+    };
     if crate::json::has_index_key(&v) {
         // V8 dizin biçimli anahtarları öne alır; sırayı taşımıyoruz
         return Err(Defer::Record(format!("{what}: dizin biçimli anahtar")));
@@ -343,8 +349,13 @@ fn load_findings(kb: &KbPaths) -> Result<Vec<(String, Obj)>, Defer> {
     let mut out = Vec::with_capacity(files.len());
     for file in files {
         let (data, _) = read_doc(&file)?;
-        crate::schema::validate_finding(&data)
-            .map_err(|e| Defer::Schema(format!("{}: {}", file.display(), e.detail())))?;
+        // listFindingsWithWarnings: şemaya uymayan dosya uyarıyla atlanır (status uyarıyı göstermez). Yalnız kesin
+        // ret (`schema`) atlanır; belirsiz (`time`: ajv kabul edebilir) defer.
+        match crate::schema::validate_finding(&data) {
+            Ok(()) => {}
+            Err(Defer::Schema(_)) => continue,
+            Err(e) => return Err(e),
+        }
         let name = file
             .file_name()
             .and_then(|n| n.to_str())
@@ -1056,6 +1067,11 @@ mod tests {
         h.dir
             .write("kb/mode.json", r#"{"night":{"until":1},"watch":"true"}"#);
         assert_eq!(mode_line(&kb, KeyState::Off).unwrap(), Value::Null);
+        // JSON.parse'ın reddettiği dosya TS'te "mod kapalı"; geçerli ama alt küme dışı (float) → defer
+        h.dir.write("kb/mode.json", "{oops");
+        assert_eq!(mode_line(&kb, KeyState::Off).unwrap(), Value::Null);
+        h.dir.write("kb/mode.json", r#"{"watch":true,"x":1.5}"#);
+        assert_eq!(mode_line(&kb, KeyState::Off).unwrap_err().code(), "kb");
     }
 
     #[test]
@@ -1157,6 +1173,22 @@ mod tests {
         );
         let c = ctx(&h, "{}");
         assert_eq!(status_open_severe(&c).unwrap(), 2);
+        // şemaya kesin uymayan bulgu TS'te uyarıyla atlanır (sayılmaz); G dışı tarih belirsiz → time defer
+        h.dir.write(
+            "kb/findings/F-vlad-004.md",
+            "---\nid: F-vlad-004\nproject: vlad\ntitle: t\nseverity: kritik\nstate: open\nsource_task: null\ncreated: 2026-11-20T10:00:00+03:00\nupdated: 2026-11-20T10:00:00+03:00\n---\n",
+        );
+        assert_eq!(status_open_severe(&c).unwrap(), 2);
+        finding(
+            &h,
+            "F-vlad-005",
+            "vlad",
+            "open",
+            "kritik",
+            "2026-11-20t10:00:00z",
+        );
+        assert_eq!(status_open_severe(&c).unwrap_err().code(), "time");
+        std::fs::remove_file(h.dir.path().join("kb/findings/F-vlad-005.md")).unwrap();
         // vlad: özet 2 gün önce, sonrasında 6 kayıt → bayat; app: bölüm yok → yok; old: özet taze → listede yok
         h.card("vlad", "/x/vlad");
         h.card("app", "/x/app");

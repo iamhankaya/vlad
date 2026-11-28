@@ -1,6 +1,7 @@
 //! kb dosya okuma — SÖZLEŞME (T20261128-20). TS kaynakları birebir:
-//! - `list_md_files`: `src/kb/archive.ts` scanMdFiles — `<dir>/*.md` (yalnız dosya; `withFileTypes` isFile: symlink
-//!   dosya DEĞİLDİR → listelenmez) + `<dir>/archive/<ay>/*.md` (ay yalnız dizin; ay içindeki ad `.md` ile bitiyorsa
+//! - `list_md_files`: `src/kb/archive.ts` scanMdFiles — `<dir>/*.md` (yalnız dosya; TS symlink `.md`'yi ve symlink ay
+//!   dizinini sessizce atlar, ikili spec T20261128-19 gereği `Defer::Symlink` ile node'a bırakır — T20261128-22),
+//!   ayrıca `<dir>/archive/<ay>/*.md` (ay yalnız dizin; ay içindeki ad `.md` ile bitiyorsa
 //!   türüne bakılmadan eklenir). Sıralama TAM YOLA değil `basename`'e göre, JS `<` (UTF-16 kod birimi) karşılaştırması,
 //!   kararlı (eşit adlarda okuma sırası korunur). Dizin yoksa boş liste; readdir hatası → `Defer::Io`.
 //! - `read_text`: `src/kb/doc.ts` readText — symlink → `Defer::Symlink`; okuma hatası → `Defer::Io`; geçersiz UTF-8 →
@@ -24,6 +25,7 @@ pub struct Entry {
     pub name: String,
     pub is_file: bool,
     pub is_dir: bool,
+    pub is_symlink: bool,
 }
 
 /// `readdirSync(dir, { withFileTypes: true })` eşi. libuv `scandir` adları `strcmp` ile sıralar; aynı sıra burada kurulur.
@@ -41,6 +43,7 @@ pub fn read_dir_sorted(dir: &Path) -> Result<Vec<Entry>, Defer> {
             name,
             is_file: ft.is_file(),
             is_dir: ft.is_dir(),
+            is_symlink: ft.is_symlink(),
         });
     }
     out.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
@@ -62,7 +65,11 @@ pub fn list_md_files(dir: &Path) -> Result<Vec<PathBuf>, Defer> {
     if !exists(dir) {
         return Ok(Vec::new());
     }
+    let symlink = |p: &Path| Err(Defer::Symlink(p.display().to_string()));
     for e in read_dir_sorted(dir)? {
+        if e.is_symlink && e.name.ends_with(".md") {
+            return symlink(&dir.join(&e.name));
+        }
         if e.is_file && e.name.ends_with(".md") {
             files.push((dir.join(&e.name), e.name));
         }
@@ -70,6 +77,9 @@ pub fn list_md_files(dir: &Path) -> Result<Vec<PathBuf>, Defer> {
     let arch = dir.join("archive");
     if exists(&arch) {
         for m in read_dir_sorted(&arch)? {
+            if m.is_symlink {
+                return symlink(&arch.join(&m.name));
+            }
             if !m.is_dir {
                 continue;
             }
@@ -267,8 +277,6 @@ mod tests {
         ] {
             fs::write(d.join(f), "x").unwrap();
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(d.join("T1.md"), d.join("L.md")).unwrap(); // symlink dosya sayılmaz
         let got: Vec<String> = list_md_files(&d)
             .unwrap()
             .iter()
@@ -286,6 +294,19 @@ mod tests {
             ]
         );
         assert!(list_md_files(&t.0.join("yok")).unwrap().is_empty());
+        // spec T20261128-19: symlink → defer (TS sessizce atlar; ikili emin olmak için node'a bırakır)
+        #[cfg(unix)]
+        {
+            let link = d.join("L.md");
+            std::os::unix::fs::symlink(d.join("T1.md"), &link).unwrap();
+            assert_eq!(list_md_files(&d).unwrap_err().code(), "symlink");
+            fs::remove_file(&link).unwrap();
+            let month = d.join("archive/2026-09");
+            std::os::unix::fs::symlink(d.join("archive/2026-10"), &month).unwrap();
+            assert_eq!(list_md_files(&d).unwrap_err().code(), "symlink");
+            fs::remove_file(&month).unwrap();
+            assert!(list_md_files(&d).is_ok());
+        }
     }
 
     #[test]

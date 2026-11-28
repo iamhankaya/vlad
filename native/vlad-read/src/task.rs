@@ -64,8 +64,10 @@ pub fn load_all(kb: &KbPaths) -> Result<Vec<Task>, Defer> {
     let mut out = Vec::with_capacity(files.len());
     for file in files {
         let (data, body) = read_doc(&file)?;
-        crate::schema::validate_task(&data)
-            .map_err(|e| Defer::Schema(format!("{}: {}", file.display(), e.detail())))?;
+        crate::schema::validate_task(&data).map_err(|e| match e {
+            Defer::Time(d) => Defer::Time(format!("{}: {d}", file.display())),
+            e => Defer::Schema(format!("{}: {}", file.display(), e.detail())),
+        })?;
         out.push(Task { data, body, file });
     }
     Ok(out)
@@ -264,7 +266,9 @@ pub fn integration_worktrees(
     let mut out: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for project in projects {
-        if !crate::schema::project_slug(project) {
+        // TS `join(projects, project + ".md")` adı denetlemez; ayırıcısız ad iki tarafta aynı dosyaya çözülür
+        // (`join`'in sözcüksel `..` normalleştirmesi yalnız ayırıcıyla devreye girer → ayırıcılı ad defer)
+        if project.contains(['/', '\\', '\0']) {
             return Err(Defer::Config(format!(
                 "proje adı yol olarak belirsiz: {project}"
             )));
@@ -571,6 +575,28 @@ mod tests {
         assert_eq!(
             integration_worktrees(&h.kb, &plain, &all[1], &all).unwrap(),
             None
+        );
+        // ASCII dışı ad TS gibi (kartı yoksa atlanır); ayırıcılı ad `join` normalleştirmesi yüzünden defer
+        h.task(
+            "T20261128-14.md",
+            "T20261128-14",
+            "parent: T20261128-10\nproject: çğü-proje",
+            "",
+        );
+        let all = list_tasks(&h.kb, &TaskFilter::default()).unwrap();
+        assert!(integration_worktrees(&h.kb, &plain, &all[0], &all).is_ok());
+        h.task(
+            "T20261128-15.md",
+            "T20261128-15",
+            "parent: T20261128-10\nproject: ../vlad",
+            "",
+        );
+        let all = list_tasks(&h.kb, &TaskFilter::default()).unwrap();
+        assert_eq!(
+            integration_worktrees(&h.kb, &plain, &all[0], &all)
+                .unwrap_err()
+                .code(),
+            "config"
         );
     }
 }
