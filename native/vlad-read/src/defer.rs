@@ -125,8 +125,19 @@ impl Defer {
     }
 
     /// Trace satırı (sonda `\n` yok): `vlad-read defer: <code>[: <ayrıntı>]`.
+    /// Tek satır garantisi: ayrıntıdaki denetim karakterleri (argv'deki `\n`, panik iletisi) `\u{..}` kaçışına döner.
     pub fn trace_line(&self) -> String {
-        let d = self.detail();
+        let d: String = self
+            .detail()
+            .chars()
+            .flat_map(|c| -> Box<dyn Iterator<Item = char>> {
+                if c.is_control() {
+                    Box::new(c.escape_unicode())
+                } else {
+                    Box::new(std::iter::once(c))
+                }
+            })
+            .collect();
         if d.is_empty() {
             format!("vlad-read defer: {}", self.code())
         } else {
@@ -218,6 +229,10 @@ mod tests {
         assert_eq!(
             Defer::Panic(String::new()).trace_line(),
             "vlad-read defer: panic"
+        );
+        assert_eq!(
+            Defer::Argv("a\nb\r".into()).trace_line(),
+            "vlad-read defer: argv: a\\u{a}b\\u{d}"
         );
         assert_eq!(
             Defer::NotImplemented("task list").trace_line(),

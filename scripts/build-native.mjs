@@ -4,7 +4,8 @@
 //                                                ikili <home>/dist/hooks/ konumundan VLAD kökünü çözer)
 //   node scripts/build-native.mjs memwatch     → bellek bekçisi (T20261128-06) → dist/bin/memwatch (`vlad top`, `vlad memwatch install`)
 //   node scripts/build-native.mjs vlad-read    → salt okuma sıcak yolları (D-vlad-094, T20261128-20) → dist/bin/vlad-read
-//                                                (ikili <home>/dist/bin/ konumundan VLAD kökünü çözer; defer'de <home>/dist/cli.js)
+//                                                (VLAD_HOME yoksa kökü kendi <kod>/dist/bin/ konumundan çözer; defer hep
+//                                                kendi <kod>/dist/cli.js'ine, VLAD_HOME'a değil)
 //   node scripts/build-native.mjs all          → hepsi
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync } from "node:fs";

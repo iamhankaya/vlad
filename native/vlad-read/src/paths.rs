@@ -71,6 +71,7 @@ pub fn read_config_layers(_home: &Path) -> Result<ConfigView, Defer> {
     Err(Defer::NotImplemented("paths::read_config_layers"))
 }
 
+/// `src/agent/forward.ts` workerState eşi. `env.vlad_machine` UTF-8 değilse `Unknown` (TS kayıplı kimlikle eşleşemez).
 pub fn worker_state(_home: &Path, _env: &Env, _cfg: &ConfigView) -> Result<WorkerKind, Defer> {
     Err(Defer::NotImplemented("paths::worker_state"))
 }

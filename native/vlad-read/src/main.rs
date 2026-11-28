@@ -28,15 +28,17 @@ use std::process::ExitCode;
 
 /// Defer'de node'a verilecek `cli.js`: İKİLİNİN YANINDAKİ derleme (`<kod>/dist/bin/vlad-read` → `<kod>/dist/cli.js`),
 /// `VLAD_HOME` değil — `VLAD_HOME` veri kökü olabilir (testler, gömülü kullanım) ve TS CLI de kendi konumundan çalışır.
-/// İkili konumu çözülemezse son çare `VLAD_HOME/dist/cli.js`.
+/// `env.exe` symlink çözülmüştür (env.rs); aday dosya yoksa son çare `VLAD_HOME/dist/cli.js`.
 fn cli_js(env: &Env) -> PathBuf {
-    if let Some(dist) = env
+    if let Some(js) = env
         .exe
         .as_deref()
         .and_then(|e| e.parent())
         .and_then(|b| b.parent())
+        .map(|dist| dist.join("cli.js"))
+        .filter(|js| js.is_file())
     {
-        return dist.join("cli.js");
+        return js;
     }
     match &env.vlad_home {
         Some(h) => PathBuf::from(h).join("dist").join("cli.js"),
@@ -99,7 +101,8 @@ fn main() -> ExitCode {
             }
             let node = env.node.clone().unwrap_or_else(|| OsString::from("node"));
             let code = defer::exec_node(&node, &cli_js(&env), &raw);
-            ExitCode::from(code.clamp(0, 255) as u8)
+            // kırpma yok: Windows'ta negatif NTSTATUS (node çökmesi) 0'a inmesin; çocuğun kodu olduğu gibi
+            std::process::exit(code)
         }
     }
 }

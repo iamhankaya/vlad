@@ -1,7 +1,7 @@
 // T20261128-20 vlad-read sözleşmesi (D-vlad-094): TS CLI'nin ikilinin taklit edeceği çıktı şekli, Rust iskeletinin
 // sabitleri ve derleme kaydı `native/vlad-read/contract.json`'a karşı sabitlenir. Şekil (anahtar/alan sırası, saat dikişi,
 // --no-mark'ın yazmaması) burada; bayt bayt TS ↔ Rust eşliği kabul fazının işi (scripts/vlad-read-diff.mjs, T20261128-21).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -71,9 +71,11 @@ describe("vlad-read sözleşmesi: kayıtlar", () => {
     const script = readFileSync(join(root, "scripts", "build-native.mjs"), "utf8");
     expect(script).toMatch(/"vlad-read":\s*\{\s*dir:\s*join\(root,\s*"native",\s*"vlad-read"\),\s*out:\s*join\(root,\s*"dist",\s*"bin"\)\s*\}/);
     const toml = readFileSync(join(root, "native", "vlad-read", "Cargo.toml"), "utf8");
-    const deps = /\[dependencies\]([\s\S]*?)(?:\n\[|$)/.exec(toml)![1].split("\n").filter((l) => /^\s*[a-z]/.test(l)).map((l) => l.split("=")[0].trim());
+    // her bağımlılık bölümü ([dependencies], [dev-/build-dependencies], [target.'cfg(..)'.dependencies]); yorum satırları sayılmaz
+    const deps = [...toml.matchAll(/^\[([^\]\n]*dependencies)\]\n([\s\S]*?)(?=^\[|(?![\s\S]))/gm)]
+      .flatMap((m) => m[2].split("\n")).filter((l) => /^\s*[A-Za-z0-9_-]/.test(l)).map((l) => l.split(/[=.]/)[0].trim());
     for (const d of deps) expect(["regex", "libc"], `izin verilmeyen bağımlılık: ${d}`).toContain(d);
-    expect(toml).not.toMatch(/^panic\s*=\s*"abort"/m); // catch_unwind → defer
+    expect(toml).not.toMatch(/^\s*panic\s*=\s*["']abort["']/m); // catch_unwind → defer
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     expect(pkg.scripts["test:native"]).toContain("--manifest-path native/vlad-read/Cargo.toml");
   });
@@ -138,6 +140,34 @@ describe("vlad-read sözleşmesi: TS çıktı şekli (kb-mini kopyası)", { time
     }
     for (const s of j.staleSummaries) expect(Object.keys(s)).toEqual(O.staleSummaryFields);
   });
+
+  it("VLAD_TEST_NOW status --no-mark'ın her saat okumasını sabitler (staleSummaries dahil: projectStatus aynı now'u alır)", () => {
+    const h = miniHome();
+    // alpha'ya 2000-01-01 damgalı özet: kb-mini'nin bütün alpha kayıtları (>5) daha yeni; bayat kararı yalnız saate bağlı (>24 sa)
+    const card = join(h, "kb", "projects", "alpha.md");
+    writeFileSync(card, `${readFileSync(card, "utf8").trimEnd()}\n\n## Durum özeti\n\n_Güncel: 2000-01-01T00:00:00+00:00_\n\nözet\n`);
+    const stamp = Date.parse("2000-01-01T00:00:00Z");
+    const far = json(h, ["status", "--json", "--no-mark"], { VLAD_TEST_NOW: String(stamp + 48 * 3600_000) });
+    const near = json(h, ["status", "--json", "--no-mark"], { VLAD_TEST_NOW: String(stamp + 3600_000) });
+    const bayat = (j: any) => j.staleSummaries.filter((s: any) => s.state === "bayat").map((s: any) => s.slug);
+    expect(bayat(far)).toContain("alpha");
+    expect(bayat(near)).not.toContain("alpha");
+  });
+
+  it("VLAD_TEST_NOW işaretlemeli status'u etkilemez (yalnız --no-mark ve task idle okur; sızan değişken kb'ye sahte saatle yazamaz)", () => {
+    const a = miniHome(), b = miniHome();
+    // taze running görev: gerçek saatle stalled olmaz, 2099 saatiyle olurdu
+    for (const h of [a, b]) {
+      const f = join(h, "kb", "tasks", "T20261105-08.md");
+      writeFileSync(f, readFileSync(f, "utf8").replace(/^updated: .*$/m, `updated: ${new Date().toISOString().slice(0, 19)}+00:00`));
+    }
+    expect(json(a, ["task", "list", "--json", "--state", "running"]).tasks.map((t: any) => t.id)).toContain("T20261105-08");
+    const ja = json(a, ["status", "--json"], { VLAD_TEST_NOW: String(Date.parse("2099-01-01T00:00:00Z")) });
+    const jb = json(b, ["status", "--json"]);
+    expect(ja.newlyStalled).not.toContain("T20261105-08");
+    expect(ja.newlyStalled).toEqual(jb.newlyStalled);
+    expect(ja.staleSummaries).toEqual(jb.staleSummaries);
+  });
 });
 
 // İkili derlendiyse (npm run build:native vlad-read): iskelet her yolda defer eder ve çıktısı TS'inkiyle aynıdır.
@@ -153,6 +183,16 @@ describe.skipIf(!existsSync(BIN))("vlad-read ikilisi: defer protokolü", { timeo
       expect(rs.stdout, args.join(" ")).toBe(ts.stdout);
       expect(rs.stderr.split("\n")[0], args.join(" ")).toMatch(new RegExp(`^vlad-read defer: (${contract.defer.codes.join("|")})(: |$)`));
     }
+  });
+
+  it.skipIf(process.platform === "win32")("symlink üzerinden çağrılan ikili kendi dist/cli.js'ine defer eder (canonicalize)", () => {
+    const h = miniHome();
+    const link = join(h, "vlad-read-link");
+    symlinkSync(BIN, link);
+    const ts = cli(h, ["task", "list", "--json"]);
+    const rs = runSpawn(link, ["task", "list", "--json"], { env: { VLAD_HOME: h } });
+    expect(rs.status, rs.stderr).toBe(0);
+    expect(rs.stdout).toBe(ts.stdout);
   });
 
   it("VLAD_READ_NODE çalıştırılamazsa çıkış 127 ve tek satır ileti", () => {

@@ -1,9 +1,11 @@
 //! Ortam ve saat — SÖZLEŞME (T20261128-20).
 //!
 //! İkilinin okuduğu ortam değişkenleri yalnız bunlardır (TS CLI ile aynı anlam):
-//! - `VLAD_HOME`: VLAD kökü (`src/kb/home.ts` getVladHome). Yoksa ikili konumundan: `<home>/dist/bin/vlad-read` → `<home>`.
+//! - `VLAD_HOME`: VLAD kökü (`src/kb/home.ts` getVladHome). Yoksa ikili konumundan: `canonicalize(exe)` (symlink çözülür,
+//!   node'un ana modülü gibi) `<home>/dist/bin/vlad-read` → `<home>`; `<home>/dist/cli.js` yoksa `Defer::Config`.
 //! - `VLAD_KB_DIR`: kb dizini (home'a göre çözülür; `resolveKbDir`).
-//! - `VLAD_MACHINE`: makine kimliği (`selfName`; yoksa `<home>/vlad.local.json` `self`).
+//! - `VLAD_MACHINE`: makine kimliği (`selfName`; yoksa `<home>/vlad.local.json` `self`). UTF-8 değilse TS kayıplı okur
+//!   (kimlik eşleşmez) — ikili `worker_state`'te `Unknown` (forward defer) döner; `vlad.local.json`'a DÜŞMEZ.
 //! - `VLAD_FORWARDED`: dolu → workerState "off" (iletilmiş çağrı yerel çalışır).
 //! - `VLAD_TEST_NOW`: TEST dikişi — epoch ms, yalnız `^[0-9]{1,15}$` kabul; başka her değer yok sayılır (gerçek saat).
 //!   TS tarafı aynı kuralı `src/kb/test-clock.ts` `readNow()` ile uygular (task idle, status). Eşlik testleri iki tarafı aynı
@@ -19,12 +21,13 @@ use std::path::PathBuf;
 pub struct Env {
     pub vlad_home: Option<OsString>,
     pub vlad_kb_dir: Option<OsString>,
-    pub vlad_machine: Option<String>,
+    /// Ham değer: UTF-8 olmayan kimlik `worker_state`'te belirsiz sayılır (yukarı bkz.).
+    pub vlad_machine: Option<OsString>,
     pub vlad_forwarded: bool,
     pub test_now: Option<String>,
     pub trace: bool,
     pub node: Option<OsString>,
-    /// `std::env::current_exe()` (VLAD_HOME yokken kök çözümü için).
+    /// `canonicalize(current_exe())` (symlink çözülmüş; VLAD_HOME yokken kök ve defer hedefi için).
     pub exe: Option<PathBuf>,
 }
 
@@ -34,12 +37,14 @@ impl Env {
         Env {
             vlad_home: s("VLAD_HOME"),
             vlad_kb_dir: s("VLAD_KB_DIR"),
-            vlad_machine: s("VLAD_MACHINE").and_then(|v| v.into_string().ok()),
+            vlad_machine: s("VLAD_MACHINE"),
             vlad_forwarded: s("VLAD_FORWARDED").is_some(),
             test_now: s("VLAD_TEST_NOW").and_then(|v| v.into_string().ok()),
             trace: std::env::var_os("VLAD_READ_TRACE").is_some_and(|v| v == "1"),
             node: s("VLAD_READ_NODE"),
-            exe: std::env::current_exe().ok(),
+            exe: std::env::current_exe()
+                .ok()
+                .map(|e| std::fs::canonicalize(&e).unwrap_or(e)),
         }
     }
 
@@ -50,7 +55,7 @@ impl Env {
             match *k {
                 "VLAD_HOME" => e.vlad_home = Some(v.into()),
                 "VLAD_KB_DIR" => e.vlad_kb_dir = Some(v.into()),
-                "VLAD_MACHINE" => e.vlad_machine = Some((*v).into()),
+                "VLAD_MACHINE" => e.vlad_machine = Some(v.into()),
                 "VLAD_FORWARDED" => e.vlad_forwarded = !v.is_empty(),
                 "VLAD_TEST_NOW" => e.test_now = Some((*v).into()),
                 "VLAD_READ_TRACE" => e.trace = *v == "1",

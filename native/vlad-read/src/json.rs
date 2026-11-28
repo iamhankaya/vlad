@@ -5,7 +5,11 @@
 //!   anlamını kendisi kurar: var olan anahtarın değeri yerinde değişir, yeni anahtar sona eklenir → `Obj::set`).
 //! - Kaçışlar: `"` `\\` `\b` `\f` `\n` `\r` `\t`; diğer < 0x20 `\u00xx` (küçük hex); `/`, U+2028/2029 ve ASCII dışı
 //!   karakterler kaçışsız. Boşluk yok.
-//! - Sayılar yalnız tamsayı (`Int`): kb'den gelen float/üstel sayı ayrıştırmada `Defer::Yaml`/`Record` olur, buraya ulaşmaz.
+//!   İSTİSNA (V8): dizin biçimli anahtarlar (`^(0|[1-9][0-9]*)$`, < 2^32−1) JS nesnesinde önce, sayısal artan sırada
+//!   gelir. `Obj` bunu kurmaz: böyle anahtar taşıyan her nesne (kb'den ya da JSON dosyasından gelen: `byCode`,
+//!   frontmatter, mode.json) üretilmeden önce `Defer::Record` olur. Çıktı şemasındaki sabit anahtarlar zaten dizin değildir.
+//! - Sayılar yalnız tamsayı (`Int`) ve |n| ≤ 2^53−1 (`Number.MAX_SAFE_INTEGER`): kb'den gelen float/üstel sayı ya da bu
+//!   aralığın dışındaki tamsayı ayrıştırmada `Defer::Yaml`/`Record` olur, buraya ulaşmaz.
 //! - `parse` `JSON.parse` kabul kümesinin alt kümesidir: tamsayı dışı sayı, tek vekil kaçışı (`\ud800`), derinlik > 64
 //!   → `Err` (çağıran defer eder). Kabul ettiği girdide `JSON.parse` ile aynı ağacı verir (yinelenen anahtar: son kazanır,
 //!   ilk konumda kalır — V8 davranışı).

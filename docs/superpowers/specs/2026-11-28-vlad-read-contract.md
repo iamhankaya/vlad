@@ -18,15 +18,15 @@ Kapsam dışı: SessionStart (`status --summary --hook`, yazma yolu), `kb search
 
 1. **Argv alt kümesi** (`native/vlad-read/src/cli.rs`, tam ve testli). Bayraklar `--ad değer` ya da `--ad=değer`; yinelenen değerli bayrakta son kazanır. Bunların dışındaki her şey defer edilir: başka komut, konumsal argüman, kısa bayrak, `--help`, `--full`, `--fields`, `--summary`, `--hook`, `--no-mark`'sız status, `--json`'suz çağrı, boş ya da `-` ile başlayan değer, `--limit` için `^[1-9][0-9]{0,14}$` dışı, `--minutes` için `^(0|[1-9][0-9]{0,14})$` dışı, UTF-8 olmayan argv.
 2. **Defer** (`src/defer.rs`):
-   - Hedef `node <kod>/dist/cli.js <argv aynen>`. `<kod>`, ikilinin `<kod>/dist/bin/vlad-read` konumundan bulunur. `VLAD_HOME` veri kökü olabilir; cli.js'i belirlemez.
-   - Unix'te `exec`, Windows'ta spawn + çıkış kodu. Ortam olduğu gibi devredilir.
+   - Hedef `node <kod>/dist/cli.js <argv aynen>`. `<kod>`, ikilinin `canonicalize`'lı (symlink çözülmüş) `<kod>/dist/bin/vlad-read` konumundan bulunur; o `cli.js` yoksa son çare `VLAD_HOME/dist/cli.js`. `VLAD_HOME` veri kökü olabilir; cli.js'i belirlemez.
+   - Unix'te `exec`, Windows'ta spawn + çocuğun çıkış kodu kırpılmadan (`process::exit`). Ortam olduğu gibi devredilir.
    - node: `VLAD_READ_NODE` ?? `node`. Çalıştırılamazsa stderr'e `vlad-read: node çalıştırılamadı: …` yazılır ve çıkış 127 olur.
    - Defer kararı stdout'a bayt yazılmadan verilir. Panik `catch_unwind` ile defer'e döner. `panic = "abort"` yasak.
-   - `VLAD_READ_TRACE=1` → stderr'e tek satır: `vlad-read defer: <code>[: <ayrıntı>]`. Kodlar `contract.json` `defer.codes`'ta: argv, forward, config, kb, io, utf8, symlink, yaml, schema, time, role, mode, disk, emulator, record, panic, not_implemented, node.
-3. **Ortam:** `VLAD_HOME`, `VLAD_KB_DIR`, `VLAD_MACHINE`, `VLAD_FORWARDED` TS ile aynı anlamda (boş değer yok sayılır). Test saati `VLAD_TEST_NOW` yalnız `^[0-9]{1,15}$` (epoch ms) ise geçerli. TS tarafı `src/kb/test-clock.ts` `readNow()`; `task idle` ve `status` handler'ları bunu kullanır.
+   - `VLAD_READ_TRACE=1` → stderr'e tek satır: `vlad-read defer: <code>[: <ayrıntı>]` (ayrıntıdaki denetim karakterleri `\u{..}` kaçışıyla). Kodlar `contract.json` `defer.codes`'ta: argv, forward, config, kb, io, utf8, symlink, yaml, schema, time, role, mode, disk, emulator, record, panic, not_implemented, node.
+3. **Ortam:** `VLAD_HOME`, `VLAD_KB_DIR`, `VLAD_MACHINE`, `VLAD_FORWARDED` TS ile aynı anlamda (boş değer yok sayılır). `VLAD_MACHINE` UTF-8 değilse kimlik belirsizdir → forward defer. Test saati `VLAD_TEST_NOW` yalnız `^[0-9]{1,15}$` (epoch ms) ise geçerli. TS tarafı `src/kb/test-clock.ts` `readNow()`; `task idle` ve yalnız `status --no-mark` kullanır (işaretlemeli status gerçek saatle çalışır: sızan değişken kb'ye sahte saatle yazdıramaz). Saat `statusSummary` → `staleSummaries(now)` → `projectStatus(slug, now)` boyunca tektir.
 4. **Çok makine:** `machines` varsa ve bu makine beyin değilse ya da kimlik belirsizse üç komut da `forward` ile defer eder. Windows çalışanı bu yüzden hep TS yolundadır; crate yine de Windows'ta derlenir.
 5. **Çıktı:**
-   - `JSON.stringify` + `\n` (`src/json.rs`). Anahtar sırası ekleme sırasıdır, JS spread anlamı `Obj::set` ile kurulur. Sayılar yalnız tamsayı. Kaçış kuralları json.rs başlığında.
+   - `JSON.stringify` + `\n` (`src/json.rs`). Anahtar sırası ekleme sırasıdır, JS spread anlamı `Obj::set` ile kurulur. V8 dizin biçimli anahtarları (`"0"`, `"10"`) öne alır; böyle anahtar taşıyan kb/JSON nesnesi `record` ile defer eder. Sayılar yalnız tamsayı ve |n| ≤ 2^53−1. Kaçış kuralları json.rs başlığında.
    - `task list`: `{"tasks","warnings"}`. Satır alanları `taskListFields` (= TS `SHORT_FIELDS`, sabitlenmiş); frontmatter'da olmayan alan atlanır. İkili `warnings`'i hep `[]` yazar, çünkü herhangi bir dosya hatası defer'dir.
    - `task idle`: `{"minutes","tasks"}`, satırlar tam `taskIdleFields`.
    - `status`: üst anahtarlar `statusKeys` sırasıyla; `?` ile bitenler koşullu. `active` öğesi `{...data, role_model, effective_model, integration_worktrees?}`. Boş lint önbelleği `{"count":0,"byCode":{},"at":null}` (`head` yok).

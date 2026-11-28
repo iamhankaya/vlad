@@ -78,12 +78,12 @@ export function setProjectSummary(slug: string, text: string, asOf: Date = new D
 export interface StaleSummary { slug: string; state: "yok" | "bayat"; /** records newer than the summary (capped at 20, like `ProjectStatus.summary.newer`) */ newer: number }
 
 /** Active projects whose `## Durum özeti` is bayat or yok (paused/archived cards and unreadable ones are skipped). */
-export function staleSummaries(): StaleSummary[] {
+export function staleSummaries(now: Date = new Date()): StaleSummary[] {
   const out: StaleSummary[] = [];
   for (const p of listProjects()) {
     if (p.status !== "active") continue;
     try {
-      const { state, newer } = projectStatus(p.slug).summary;
+      const { state, newer } = projectStatus(p.slug, now).summary;
       if (state !== "güncel") out.push({ slug: p.slug, state, newer: newer.length });
     } catch { /* an unreadable record must not take the startup summary down */ }
   }
