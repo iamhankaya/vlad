@@ -262,7 +262,7 @@ function run(bin, argv, env, nodeShim = WRAP) {
       clearTimeout(t);
       const errS = Buffer.concat(err).toString("utf8");
       const deferred = isRs && existsSync(mark);
-      const tm = /^vlad-read defer: ([a-z_]+)(?:: |$)/m.exec(errS);
+      const tm = /^vlad-read defer: ([a-z0-9_]+)(?:: |$)/m.exec(errS);
       res({ code: code ?? `sig:${sig}`, out: Buffer.concat(out).toString("latin1"), err: errS, deferred, trace: tm ? tm[1] : null });
     });
   });
