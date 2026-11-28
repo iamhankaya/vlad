@@ -3,7 +3,7 @@
 //!
 //! Akış: argv → `cli::parse` → ortam/config/kb çözümü → `cmd::run` → stdout'a tek yazım, çıkış 0.
 //! Herhangi bir adım `Defer` dönerse ya da panik olursa (catch_unwind) stdout'a hiçbir şey yazılmadan
-//! `node <home>/dist/cli.js <aynı argv>` çalışır (defer.rs). İkili kb'ye yazmaz, kilit almaz, ağa çıkmaz.
+//! `node <ikilinin dist'i>/cli.js <aynı argv>` çalışır (defer.rs). İkili kb'ye yazmaz, kilit almaz, ağa çıkmaz.
 
 // Sözleşme fazı iskeleti: imzalar uygulama fazında (T20261128-22) çağrılınca kalkar; o faz bu satırı siler.
 #![allow(dead_code)]
@@ -26,19 +26,20 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Defer'de node'a verilecek `<home>/dist/cli.js`: `paths::vlad_home` çözülemezse ikili konumundan
-/// (`<home>/dist/bin/vlad-read` → `<home>/dist/cli.js`).
+/// Defer'de node'a verilecek `cli.js`: İKİLİNİN YANINDAKİ derleme (`<kod>/dist/bin/vlad-read` → `<kod>/dist/cli.js`),
+/// `VLAD_HOME` değil — `VLAD_HOME` veri kökü olabilir (testler, gömülü kullanım) ve TS CLI de kendi konumundan çalışır.
+/// İkili konumu çözülemezse son çare `VLAD_HOME/dist/cli.js`.
 fn cli_js(env: &Env) -> PathBuf {
-    if let Some(h) = &env.vlad_home {
-        return PathBuf::from(h).join("dist").join("cli.js");
-    }
-    match env
+    if let Some(dist) = env
         .exe
         .as_deref()
         .and_then(|e| e.parent())
         .and_then(|b| b.parent())
     {
-        Some(dist) => dist.join("cli.js"),
+        return dist.join("cli.js");
+    }
+    match &env.vlad_home {
+        Some(h) => PathBuf::from(h).join("dist").join("cli.js"),
         None => PathBuf::from("dist").join("cli.js"),
     }
 }

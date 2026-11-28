@@ -1,7 +1,8 @@
 //! Defer (fail-safe) protokolü — SÖZLEŞME (T20261128-20). Değişmez noktalar:
 //!
-//! 1. İkili desteklenen alt kümenin dışındaki HER durumda kendi argv'siyle `node <home>/dist/cli.js <argv…>` çalıştırır;
-//!    çıktı tanım gereği TS'inkidir. Unix'te `exec` (süreç yerini node'a bırakır), Windows'ta spawn + stdio miras +
+//! 1. İkili desteklenen alt kümenin dışındaki HER durumda kendi argv'siyle `node <kod>/dist/cli.js <argv…>` çalıştırır
+//!    (`<kod>` = ikilinin `<kod>/dist/bin/` konumu; `VLAD_HOME` veri kökü olabilir, cli.js'i belirlemez);
+//!    çıktı tanım gereği TS'inkidir. Ortam olduğu gibi devredilir. Unix'te `exec` (süreç yerini node'a bırakır), Windows'ta spawn + stdio miras +
 //!    çocuğun çıkış kodu. node yolu: `VLAD_READ_NODE` ?? `node` (PATH).
 //! 2. `VLAD_READ_TRACE=1` → defer'den hemen önce stderr'e TEK satır: `vlad-read defer: <code>` ya da
 //!    `vlad-read defer: <code>: <ayrıntı>`. Başka hiçbir durumda stderr'e yazılmaz (TS stderr'i ile karışmasın).
@@ -9,8 +10,8 @@
 //!    cargo `codes_match_contract_json`, vitest `test/vlad-read/contract.test.ts`). Kod eklemek sözleşme değişikliğidir.
 //! 4. node çalıştırılamazsa (ENOENT vb.) stderr'e `vlad-read: node çalıştırılamadı: <hata>` ve çıkış 127; eklenti bu
 //!    durumda kendi node yoluna düşer (claude-mods görevi).
-//! 5. Defer kararı stdout'a tek bayt yazılmadan verilir: komutlar çıktıyı bellekte kurar, yalnız `Outcome::Print`
-//!    yazdırır. Yarım çıktı + defer olamaz.
+//! 5. Defer kararı stdout'a tek bayt yazılmadan verilir: komutlar çıktıyı bellekte kurar, yalnız başarılı sonuç
+//!    yazdırılır. Yarım çıktı + defer olamaz.
 
 use std::ffi::OsString;
 use std::path::Path;
