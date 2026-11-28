@@ -64,6 +64,11 @@ const FAKE_HOME = P("home"); mkdirSync(FAKE_HOME);
 const WRAP = P("node-wrap.sh");
 writeFileSync(WRAP, `#!/bin/sh\n[ -n "$VLAD_READ_DIFF_MARK" ] && echo x >> "$VLAD_READ_DIFF_MARK"\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
 chmodSync(WRAP, 0o755);
+// İki taraf da aynı dar PATH'le koşar: node PATH'te YOK. Doğru ikili node'u yalnız VLAD_READ_NODE (sarmalayıcı) ile çağırır;
+// sarmalayıcıyı atlayıp PATH'teki node'a giden (gizli defer) ikili burada çalışamaz ve FARK olarak yakalanır.
+// TS tarafı node'u process.execPath ile çağırır; alt süreçleri (ps, launchctl, git) /bin ve /usr/bin'den gelir.
+const SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+const nodeOnSafePath = SAFE_PATH.split(":").some((d) => existsSync(join(d, "node")));
 // yazma yollu argv (status --summary/--hook/işaretlemeli) için: defer olur ama TS çalışmaz (kb'ye yazmasın); çıktı boş
 const NOP = P("node-nop.sh");
 writeFileSync(NOP, `#!/bin/sh\n[ -n "$VLAD_READ_DIFF_MARK" ] && echo x >> "$VLAD_READ_DIFF_MARK"\nexit 0\n`);
@@ -71,7 +76,7 @@ chmodSync(NOP, 0o755);
 
 const NOW = Math.floor(Date.now() / 60_000) * 60_000; // dakika başı: idle_minutes sınırı iki tarafta aynı
 const iso = (ms, off = "+03:00") => {
-  const sign = off[0] === "-" ? -1 : 1; const [hh, mm] = off.slice(1).split(":").map(Number);
+  const sign = off[0] === "-" ? -1 : 1; const [hh, mm] = off === "Z" ? [0, 0] : off.slice(1).split(":").map(Number);
   const d = new Date(ms + sign * (hh * 60 + mm) * 60_000);
   return `${d.toISOString().slice(0, 19)}${off === "Z" ? "Z" : off}`;
 };
@@ -83,11 +88,14 @@ const PROJECTS = ["alpha", "legacy", "beta", "çğü-proje"];
 const TITLES = ["Basit başlık", "Çğüşöı İĞÜŞÖ büyük", "a: b iki nokta", "# yorum değil", 'tırnak "iç" var', "ters \\ bölü", "çift \\\\ ters", "emoji 😀 ve 𝔘",
   "tab\tiçerir", "  baş boşluk", "sonda boşluk ", "yes", "on", "null", "123", "true", "-", "[köşeli]", "{süslü}", "%yüzde", "@at", "`ters tırnak`", "a #b",
   "satır ayırıcı", "kontrol \u0001 karakteri", "</script>", "'tek'", "çok   boşluk", "Ünicode NFC é ve NFD é", "uzun ".repeat(60).trim()];
+// denetim karakteri, satır/paragraf ayırıcı (U+2028/9) ya da ters bölü → çift tırnak (kaynakta ham U+2028 olmasın diye kod noktasıyla)
+const SPECIAL = new RegExp(`[\\u0000-\\u001f${String.fromCharCode(0x2028, 0x2029)}\\\\]`);
 const plainSafe = (v) => /^[A-Za-zÇĞİÖŞÜçğıöşü][A-Za-zÇĞİÖŞÜçğıöşü0-9 ._()-]*[A-Za-zÇĞİÖŞÜçğıöşü0-9)]$/.test(v) && !/^(yes|no|on|off|true|false|null|y|n)$/i.test(v);
 function str(v) {
   const r = rnd();
   if (plainSafe(v) && r < 0.5) return v;
-  if (!/[\u0000-\u001f  \\]/.test(v) && r < 0.75) return `'${v.replace(/'/g, "''")}'`;
+  /* (kaldırıldı) [\u0000-\u001f  */
+  if (!SPECIAL.test(v) && r < 0.75) return `'${v.replace(/'/g, "''")}'`;
   return JSON.stringify(v); // YAML çift tırnak: \\ \" \t \u00XX kaçışları (2. katman)
 }
 const nul = () => pick(["null", "null", "null", "~", ""]);
@@ -215,7 +223,8 @@ function idleArgv(valid = true) {
   if (!valid) a = mutateArgv(a);
   return ["task", "idle", ...a];
 }
-const statusArgv = () => ["status", ...(rnd() < 0.5 ? ["--json", "--no-mark"] : ["--no-mark", "--json"])];
+// mutasyon --no-mark'ı hiç düşürmez: alt küme dışı status da yazmayan yolda kalır (TS'i güvenle koşabiliriz)
+const statusArgv = (valid = true) => { const a = rnd() < 0.5 ? ["--json", "--no-mark"] : ["--no-mark", "--json"]; return ["status", ...(valid ? a : mutateArgv(a))]; };
 /** Sözleşme alt kümesi dışına iten mutasyonlar (her biri argv defer'i). */
 function mutateArgv(a) {
   const m = pick(["full", "fields", "nojson", "help", "pos", "short", "empty", "dash", "lim0", "lim01", "limneg", "limx", "unk"]);
@@ -241,7 +250,7 @@ let markN = 0;
 function run(bin, argv, env, nodeShim = WRAP) {
   return new Promise((res) => {
     const mark = P("marks", `m${markN++}`);
-    const full = { PATH: process.env.PATH, HOME: FAKE_HOME, TMPDIR: process.env.TMPDIR ?? "/tmp", ...env };
+    const full = { PATH: SAFE_PATH, HOME: FAKE_HOME, TMPDIR: process.env.TMPDIR ?? "/tmp", VLAD_TEST_GUARD: "1", ...env };
     const isRs = bin === "rs";
     if (isRs) Object.assign(full, { VLAD_READ_TRACE: "1", VLAD_READ_NODE: nodeShim, VLAD_READ_DIFF_MARK: mark });
     const p = isRs ? spawn(RS, argv, { env: full, cwd: base }) : spawn(process.execPath, [TS, ...argv], { env: full, cwd: base });
@@ -451,7 +460,7 @@ if (want("R")) {
   const fixedN = cases.length;
   while (cases.length - fixedN < COUNT) {
     const w = pick(pool); const r = rnd(); const valid = rnd() >= 0.1;
-    const argv = r < 0.55 ? listArgv(w, valid) : r < 0.8 ? idleArgv(valid) : statusArgv();
+    const argv = r < 0.55 ? listArgv(w, valid) : r < 0.8 ? idleArgv(valid) : statusArgv(valid);
     let exp = valid ? expFor(w, argv) : { defer: ["argv"] };
     if (valid && argv.some((x, i) => (argv[i - 1] === "--project" && x === "yok") || /^--project=yok$/.test(x))) exp = "any";
     add("R", w, argv, exp);
@@ -555,7 +564,7 @@ let benchOut = null;
 const benchFails = [];
 if (BENCH > 0) {
   const w = realWorld ?? makeWorld("bench", { tasks: 400, pipelines: 7 });
-  const env = { PATH: process.env.PATH, HOME: FAKE_HOME, VLAD_HOME: w.home, VLAD_TEST_NOW: String(NOW) };
+  const env = { PATH: SAFE_PATH, HOME: FAKE_HOME, VLAD_HOME: w.home, VLAD_TEST_NOW: String(NOW), VLAD_READ_NODE: process.execPath };
   const anyPipe = JSON.parse(spawnSync(process.execPath, [TS, "task", "list", "--json"], { env, encoding: "utf8" }).stdout).tasks.find((t) => t.kind === "pipeline")?.id;
   const scen = { "task list --parent": ["task", "list", "--parent", anyPipe ?? "T20990101-01", "--json"], "task idle": ["task", "idle", "--minutes", "30", "--json"] };
   const time = (cmd, args) => {
@@ -584,7 +593,7 @@ if (BENCH > 0) {
 
 const seconds = +((Date.now() - t0) / 1000).toFixed(1);
 const total = fails.length + churnFails.length + realFails.length + benchFails.length;
-console.log(JSON.stringify({ seed: SEED, cases: stats.cases, native: stats.native, deferred: stats.deferred, byCode: stats.byCode, byScenario: stats.byScenario,
+console.log(JSON.stringify({ seed: SEED, nodeOnSafePath, cases: stats.cases, native: stats.native, deferred: stats.deferred, byCode: stats.byCode, byScenario: stats.byScenario,
   failures: fails.length, churnFailures: churnFails.length, realKb: realInfo, realFailures: realFails.length, bench: benchOut, benchFailures: benchFails, seconds }));
 for (const f of [...fails.slice(0, VERBOSE ? fails.length : 25), ...churnFails.slice(0, 10), ...realFails.slice(0, VERBOSE ? realFails.length : 25)]) console.log(JSON.stringify(f));
 for (const b of benchFails) console.log(JSON.stringify({ bench: b }));
