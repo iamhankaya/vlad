@@ -291,6 +291,46 @@ fn machines_config_ok(cfg: &ConfigView) -> Option<Vec<String>> {
     (!no_host).then_some(names)
 }
 
+/// `loadConfig()` denetimleri: `{...defaultConfig(), ...katmanlar}` şeması + workerAutoCompact aralığı + worktreeDir +
+/// checkMachines. TS bunlarda hata verir; ikili aynı girdide `Defer::Config` (geçersiz config'i TS raporlar).
+pub fn check_config(home: &Path, cfg: &ConfigView) -> Result<(), Defer> {
+    crate::schema::check_pin(&home.join("schemas"), "config")?;
+    let bad = |m: &str| Err(Defer::Config(m.to_string()));
+    let Ok(Value::Obj(mut merged)) = crate::json::parse(DEFAULT_CONFIG) else {
+        return bad("varsayılan config");
+    };
+    for (k, v) in &cfg.raw.0 {
+        merged.set(k, v.clone());
+    }
+    if crate::schema::validate_config(&merged).is_err() {
+        return bad("config şemaya uymuyor");
+    }
+    if let Some(Value::Str(s)) = merged.get("workerAutoCompact") {
+        if !s.is_empty() && !auto_compact_ok(s) {
+            return bad("workerAutoCompact aralık dışı");
+        }
+    }
+    let view = ConfigView { raw: merged };
+    if !view.worktree_dir().is_some_and(worktree_dir_ok) {
+        return bad("worktreeDir");
+    }
+    let ok = match view.get("machines") {
+        None => {
+            view.brain().is_none()
+                && !matches!(view.get("consoles"), Some(Value::Arr(a)) if !a.is_empty())
+        }
+        Some(_) => machines_config_ok(&view).is_some(),
+    };
+    if ok {
+        Ok(())
+    } else {
+        bad("machines/brain/consoles")
+    }
+}
+
+/// `src/kb/config.ts` defaultConfig()
+const DEFAULT_CONFIG: &str = r#"{"roots":["C:\\dev"],"ignore":["*-wt","node_modules","vlad"],"defaultAutonomy":"commit","staleAfterHours":6,"launcher":"auto","worktreeDir":"{repo}-wt","projects":{}}"#;
+
 /// `selfName()`: `VLAD_MACHINE || readLocal().self`; belirsiz → None.
 fn self_name(home: &Path, env: &Env) -> Option<String> {
     if let Some(m) = &env.vlad_machine {
@@ -421,6 +461,38 @@ mod tests {
     }
 
     const MACHINES: &str = r#"{"brain":"mac","workerAutoCompact":"300k","machines":[{"name":"mac","agent":{"host":"h","port":1}},{"name":"win","agent":{"host":"w","port":1}}]}"#;
+
+    #[test]
+    fn check_config_like_load_config() {
+        let t = TempDir::new("cc");
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/config.schema.json");
+        let schemas = t.path().join("schemas");
+        std::fs::create_dir_all(&schemas).unwrap();
+        let c = |j: &str| check_config(t.path(), &cfg(j)).map_err(|e| e.code());
+        assert_eq!(c("{}"), Err("schema")); // şema dosyası yok
+        std::fs::copy(real, schemas.join("config.schema.json")).unwrap();
+        for ok in [
+            "{}",
+            r#"{"minFreeDiskGb":1,"worktreeDir":"/wt","workerAutoCompact":""}"#,
+            r#"{"workerAutoCompact":"0.1M"}"#,
+            r#"{"brain":"mac","machines":[{"name":"mac","os":"darwin","agent":{"port":7777}}]}"#,
+        ] {
+            assert_eq!(c(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            r#"{"minFreeDiskGb":0}"#,
+            r#"{"roots":null}"#,
+            r#"{"x":1}"#,
+            r#"{"workerAutoCompact":"50k"}"#,
+            r#"{"worktreeDir":"/x/{repo}-wt"}"#,
+            r#"{"brain":"mac"}"#,
+            r#"{"consoles":[{"name":"tel"}]}"#,
+            r#"{"brain":"w","machines":[{"name":"mac","os":"darwin","agent":{"port":7777}}]}"#,
+            r#"{"brain":"mac","machines":[{"name":"mac","os":"darwin","agent":{"port":7777},"worktreeDir":"a{repo}"}]}"#,
+        ] {
+            assert_eq!(c(bad), Err("config"), "{bad}");
+        }
+    }
 
     #[test]
     fn worker_state_like_ts() {

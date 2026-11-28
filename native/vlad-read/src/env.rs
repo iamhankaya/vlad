@@ -14,6 +14,9 @@
 //! - `VLAD_READ_NODE`: node yürütücüsü (varsayılan `node`, PATH).
 //! - `VLAD_LOCAL_FILE`: yerel ayar dosyası (`src/fleet/state.ts` localFile; yalnız `self` okunur, anahtarlar okunmaz).
 //! - `VLAD_NO_NATIVE=1`: TS `emulatorWarning` süreç listesine bakmaz (`src/tasks/emulators.ts`); ikili de bakmaz.
+//! - `NODE_OPTIONS` `no-secret-shim.mjs` içeriyorsa (yalnız vitest çocukları, `test/support/no-secret-shim.mjs`): node'un
+//!   göreceği gizli mod dizini `VLAD_TEST_SECRET_DIR || <tmpdir>/vlad-test-nosecret-child-<ppid>` olur; ikili aynı yola bakar
+//!   (gerçek dizine dokunmaz, çıktı TS ile aynı kalır). Yeni yetki değil: aynı `NODE_OPTIONS` TS'i de böyle yönlendirir.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -33,6 +36,35 @@ pub struct Env {
     pub exe: Option<PathBuf>,
     pub vlad_local_file: Option<OsString>,
     pub no_native: bool,
+    /// Test shim'inin node'a verdiği gizli dizin (yukarı bkz.); None = passwd ev dizini.
+    pub secret_dir: Option<PathBuf>,
+}
+
+/// node `os.tmpdir()` (POSIX): TMPDIR || TMP || TEMP || "/tmp", sondaki tek `/` atılır.
+fn node_tmpdir(get: &dyn Fn(&str) -> Option<OsString>) -> PathBuf {
+    let t = ["TMPDIR", "TMP", "TEMP"]
+        .iter()
+        .find_map(|k| get(k))
+        .unwrap_or_else(|| "/tmp".into());
+    let s = t.to_string_lossy();
+    let s = if s.len() > 1 {
+        s.strip_suffix('/').unwrap_or(&s)
+    } else {
+        &s
+    };
+    PathBuf::from(s.to_string())
+}
+
+/// `no-secret-shim.mjs` kuralı (bkz. modül başlığı).
+pub fn shim_secret_dir(get: &dyn Fn(&str) -> Option<OsString>, ppid: u32) -> Option<PathBuf> {
+    let opts = get("NODE_OPTIONS")?;
+    if !opts.to_string_lossy().contains("no-secret-shim.mjs") {
+        return None;
+    }
+    Some(match get("VLAD_TEST_SECRET_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => node_tmpdir(get).join(format!("vlad-test-nosecret-child-{ppid}")),
+    })
 }
 
 impl Env {
@@ -51,6 +83,7 @@ impl Env {
                 .map(|e| std::fs::canonicalize(&e).unwrap_or(e)),
             vlad_local_file: s("VLAD_LOCAL_FILE"),
             no_native: std::env::var_os("VLAD_NO_NATIVE").is_some_and(|v| v == "1"),
+            secret_dir: shim_secret_dir(&|k| s(k), ppid()),
         }
     }
 
@@ -85,6 +118,15 @@ impl Env {
             .unwrap_or_default();
         d.as_millis() as i64
     }
+}
+
+#[cfg(unix)]
+fn ppid() -> u32 {
+    std::os::unix::process::parent_id()
+}
+#[cfg(not(unix))]
+fn ppid() -> u32 {
+    0
 }
 
 /// `VLAD_TEST_NOW` kuralı: `^[0-9]{1,15}$` → Some(ms), başka her şey None. TS `readNow` ile aynı.
@@ -182,6 +224,43 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shim_secret_dir_mirrors_node_shim() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(a, _)| *a == k)
+                    .map(|(_, v)| OsString::from(*v))
+            }
+        };
+        assert_eq!(shim_secret_dir(&env(&[("TMPDIR", "/t/")]), 7), None);
+        assert_eq!(
+            shim_secret_dir(&env(&[("NODE_OPTIONS", "--max-old-space-size=99")]), 7),
+            None
+        );
+        const SHIM: &str = "--import=file:///x/test/support/no-secret-shim.mjs";
+        assert_eq!(
+            shim_secret_dir(&env(&[("NODE_OPTIONS", SHIM), ("TMPDIR", "/t/")]), 7),
+            Some(PathBuf::from("/t/vlad-test-nosecret-child-7"))
+        );
+        assert_eq!(
+            shim_secret_dir(&env(&[("NODE_OPTIONS", SHIM), ("TMP", "/u")]), 7),
+            Some(PathBuf::from("/u/vlad-test-nosecret-child-7"))
+        );
+        assert_eq!(
+            shim_secret_dir(&env(&[("NODE_OPTIONS", SHIM)]), 7),
+            Some(PathBuf::from("/tmp/vlad-test-nosecret-child-7"))
+        );
+        assert_eq!(
+            shim_secret_dir(
+                &env(&[("NODE_OPTIONS", SHIM), ("VLAD_TEST_SECRET_DIR", "/s")]),
+                7
+            ),
+            Some(PathBuf::from("/s"))
+        );
+    }
 
     #[test]
     fn test_now_accepts_only_digits() {

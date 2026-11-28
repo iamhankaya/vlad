@@ -312,7 +312,7 @@ fn read_json(file: &Path, what: &str) -> Result<Option<Value>, Defer> {
     let v = crate::json::parse(&text).map_err(|e| Defer::Kb(format!("{what}: {e:?}")))?;
     if crate::json::has_index_key(&v) {
         // V8 dizin biçimli anahtarları öne alır; sırayı taşımıyoruz
-        return Err(Defer::Kb(format!("{what}: dizin biçimli anahtar")));
+        return Err(Defer::Record(format!("{what}: dizin biçimli anahtar")));
     }
     Ok(Some(v))
 }
@@ -458,19 +458,27 @@ pub fn mode_line(kb_dir: &Path, ks: KeyState) -> Result<Value, Defer> {
     })
 }
 
+/// `token.ts` `secretDir()`: test shim'i (env.rs) ?? `<passwd ev>/.vlad-secret`.
 #[cfg(not(test))]
-fn secret_dir() -> Option<PathBuf> {
-    crate::sys::passwd_home().map(|h| h.join(".vlad-secret"))
+fn secret_dir(env: &Env) -> Option<PathBuf> {
+    env.secret_dir
+        .clone()
+        .or_else(|| crate::sys::passwd_home().map(|h| h.join(".vlad-secret")))
 }
-/// Testler gerçek gizli dizine asla bakmaz.
+/// Birim testleri gerçek gizli dizine asla bakmaz.
 #[cfg(test)]
-fn secret_dir() -> Option<PathBuf> {
-    Some(PathBuf::from("/nonexistent/vlad-read-test/.vlad-secret"))
+fn secret_dir(env: &Env) -> Option<PathBuf> {
+    Some(
+        env.secret_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("/nonexistent/vlad-read-test/.vlad-secret")),
+    )
 }
 
 /// `Value::Null` ya da `Value::Str(satır)`.
 pub fn status_mode(ctx: &Ctx) -> Result<Value, Defer> {
-    let secret = secret_dir().ok_or_else(|| Defer::Mode("passwd ev dizini okunamadı".into()))?;
+    let secret =
+        secret_dir(&ctx.env).ok_or_else(|| Defer::Mode("passwd ev dizini okunamadı".into()))?;
     mode_line(&ctx.kb.kb, key_state(&secret))
 }
 
@@ -1094,7 +1102,7 @@ mod tests {
             "kb/logs/kb-lint.json",
             r#"{"count":3,"byCode":{"b":1,"1":2},"at":"t"}"#,
         );
-        assert_eq!(status_kb_lint(&c).unwrap_err().code(), "kb");
+        assert_eq!(status_kb_lint(&c).unwrap_err().code(), "record");
         h.dir
             .write("kb/logs/kb-lint.json", r#"{"count":"3","at":"t"}"#);
         assert_eq!(

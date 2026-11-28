@@ -55,6 +55,7 @@ fn run(args: &[String], env: &Env) -> Result<String, Defer> {
         paths::WorkerKind::Off | paths::WorkerKind::Brain => {}
         k => return Err(Defer::Forward(format!("{k:?}"))),
     }
+    paths::check_config(&home, &cfg)?;
     let kb = paths::kb_paths(&home, env, &cfg)?;
     let ctx = cmd::Ctx {
         env: env.clone(),

@@ -32,6 +32,7 @@ pub const PINS: &[(&str, u64)] = &[
     ("finding", 0x11ca7eeb305654a6),
     ("project", 0xa83c69707ddf2b86),
     ("role", 0x17dee9e9faf4fc97),
+    ("config", 0xb9ff08065bcf0bb6),
 ];
 
 /// TS şemayı `<home>/schemas/<kind>.schema.json`'dan okur: dosya sabitlenen sürüm değilse doğrulayıcı eşdeğer değildir.
@@ -339,6 +340,152 @@ pub fn validate_role(data: &Obj) -> Result<(), Defer> {
     )
 }
 
+/// İç içe `additionalProperties: false` nesnesi.
+fn sub(v: &Value, required: &[&str], props: &[(&str, Check)]) -> bool {
+    matches!(v, Value::Obj(o) if object(o, "config", required, props).is_ok())
+}
+/// `type: number, exclusiveMinimum: 0` (kayan nokta JSON alt kümesinde yok → parse defer eder)
+fn positive(v: &Value) -> bool {
+    matches!(v, Value::Int(n) if *n > 0)
+}
+fn arr_of(v: &Value, f: fn(&Value) -> bool) -> bool {
+    matches!(v, Value::Arr(a) if a.iter().all(f))
+}
+/// `^([0-9]+(\.[0-9]+)?[kKmM]?)?$`
+fn auto_compact(s: &str) -> bool {
+    let body = s.strip_suffix(['k', 'K', 'm', 'M']).unwrap_or(s);
+    let (int, frac) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    s.is_empty() || (digits(int) && frac.is_none_or(digits))
+}
+/// `^https?://\S+$` — ASCII dışı her şey ret (ajv `\S` Unicode boşluklarını da dışlar; emin olunamayan → defer)
+fn agent_url(s: &str) -> bool {
+    s.strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .is_some_and(|r| {
+            !r.is_empty()
+                && r.bytes()
+                    .all(|b| b.is_ascii() && !b" \t\n\r\x0b\x0c".contains(&b))
+        })
+}
+/// `^[A-Za-z0-9][A-Za-z0-9.-]*$`
+fn host(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+/// `^[A-Za-z_][A-Za-z0-9_]*$`
+fn env_name(s: &str) -> bool {
+    s.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+fn server(v: &Value) -> bool {
+    sub(
+        v,
+        &["id", "agent_url", "project"],
+        &[
+            ("id", |v| str_is(v, project_slug)),
+            ("agent_url", |v| str_is(v, agent_url)),
+            ("project", nonempty),
+            ("capacity_file", nonempty),
+        ],
+    )
+}
+fn machine(v: &Value) -> bool {
+    sub(
+        v,
+        &["name", "os", "agent"],
+        &[
+            ("name", |v| str_is(v, slug_lower)),
+            ("os", |v| one_of(v, &["win32", "darwin", "linux"])),
+            ("agent", |v| {
+                sub(
+                    v,
+                    &["port"],
+                    &[
+                        ("host", |v| str_is(v, host)),
+                        (
+                            "port",
+                            |v| matches!(v, Value::Int(p) if (1024..=65535).contains(p)),
+                        ),
+                        ("bind", |v| str_is(v, host)),
+                    ],
+                )
+            }),
+            ("maxParallel", |v| matches!(v, Value::Int(n) if *n >= 1)),
+            ("worktreeDir", nonempty),
+            ("roots", |v| str_array(v, |s| !s.is_empty())),
+            ("kbDir", nonempty),
+            ("gateEnv", |v| {
+                matches!(v, Value::Obj(o) if o.0.iter().all(|(_, e)| matches!(e,
+                    Value::Obj(vars) if vars.0.iter().all(|(k, x)| env_name(k) && is_str(x)))))
+            }),
+        ],
+    )
+}
+
+/// `schemas/config.schema.json`; `data` = `{...defaultConfig(), ...katmanlar}` (çağıran birleştirir).
+pub fn validate_config(data: &Obj) -> Result<(), Defer> {
+    object(
+        data,
+        "config",
+        &[
+            "roots",
+            "ignore",
+            "defaultAutonomy",
+            "staleAfterHours",
+            "launcher",
+            "worktreeDir",
+            "projects",
+        ],
+        &[
+            ("roots", |v| str_array(v, any)),
+            ("ignore", |v| str_array(v, any)),
+            ("defaultAutonomy", |v| one_of(v, &["plan", "commit", "pr"])),
+            ("staleAfterHours", positive),
+            ("workerSilentMinutes", positive),
+            ("minFreeDiskGb", positive),
+            ("hunterPath", nonempty),
+            ("maxParallel", |v| matches!(v, Value::Int(n) if *n >= 1)),
+            ("launcher", |v| {
+                one_of(
+                    v,
+                    &["auto", "wt", "powershell", "cloud", "tmux", "terminal"],
+                )
+            }),
+            ("worktreeDir", is_str),
+            ("cloudKb", |v| one_of(v, &["readonly", "inline"])),
+            ("experiments", |v| {
+                sub(v, &[], &[("ponytail", |v| one_of(v, &["ab"]))])
+            }),
+            ("workerAutoCompact", |v| str_is(v, auto_compact)),
+            ("memoryDirs", |v| str_array(v, |s| !s.is_empty())),
+            ("kbDir", nonempty),
+            ("kbRepo", |v| str_is(v, repo)),
+            ("monitor", |v| {
+                sub(v, &["servers"], &[("servers", |v| arr_of(v, server))])
+            }),
+            ("brain", |v| str_is(v, slug_lower)),
+            ("consoles", |v| {
+                arr_of(v, |c| {
+                    sub(c, &["name"], &[("name", |v| str_is(v, slug_lower))])
+                })
+            }),
+            ("machines", |v| {
+                matches!(v, Value::Arr(a) if !a.is_empty()) && arr_of(v, machine)
+            }),
+            ("projects", |v| {
+                matches!(v, Value::Obj(o) if o.0.iter().all(|(_, p)|
+                    sub(p, &[], &[("autonomy", |v| one_of(v, &["plan", "commit", "pr"]))])))
+            }),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +552,7 @@ mod tests {
             panic!()
         };
         let mut agree_ok = 0;
+        let mut agree_config = 0;
         for c in &cases {
             let Value::Obj(c) = c else { panic!() };
             let (Some(Value::Str(kind)), Some(Value::Obj(data)), Some(Value::Bool(ok))) =
@@ -417,6 +565,12 @@ mod tests {
                 "finding" => validate_finding(data),
                 "project" => validate_project(data),
                 "role" => validate_role(data),
+                "config" => {
+                    if *ok {
+                        agree_config += 1;
+                    }
+                    validate_config(data)
+                }
                 _ => panic!("{kind}"),
             };
             let shown = stringify(&Value::Obj(data.clone()));
@@ -433,7 +587,8 @@ mod tests {
                 (Err(e), false) => assert_eq!(e.code(), "schema"),
             }
         }
-        assert!(agree_ok > 600, "geçerli eşleşme {agree_ok}");
+        assert!(agree_ok > 750, "geçerli eşleşme {agree_ok}");
+        assert!(agree_config > 150, "config geçerli vektör {agree_config}");
     }
 
     #[test]

@@ -31,6 +31,40 @@ const BASES = {
     last_activity: "2026-11-28T18:15:26+03:00", last_scanned: null,
   },
   role: { slug: "developer", title: "Senior Developer", kind: "executor", summary: "kod" },
+  // src/kb/config.ts defaultConfig() — loadConfig `{...defaultConfig(), ...user}`'ı doğrular
+  config: {
+    roots: ["C:\\dev"], ignore: ["*-wt", "node_modules", "vlad"], defaultAutonomy: "commit", staleAfterHours: 6, launcher: "auto",
+    worktreeDir: "{repo}-wt", projects: {},
+  },
+};
+
+// config: kayan noktalı sayı yok (ikilinin JSON alt kümesi onları zaten defer eder; vektör dosyası da ikiliyle okunur)
+const M = (extra = {}, agent = { port: 7777 }) => [{ name: "mac", os: "darwin", agent, ...extra }];
+const CONFIG_VALUES = {
+  roots: [[], ["C:\\dev"], [1], "x", [""], null], ignore: [[], ["a"], [1], null],
+  defaultAutonomy: ["plan", "commit", "pr", "auto", null], staleAfterHours: [6, 1, 0, -1, "6", null],
+  workerSilentMinutes: [1, 0, "1"], minFreeDiskGb: [20, 1, 0, -5, "20", null], hunterPath: ["/h", "", 1],
+  maxParallel: [1, 4, 0, "2"], launcher: ["auto", "wt", "powershell", "cloud", "tmux", "terminal", "x"],
+  worktreeDir: ["{repo}-wt", "", "/wt", 1, null], cloudKb: ["readonly", "inline", "x"],
+  experiments: [{}, { ponytail: "ab" }, { ponytail: "x" }, { x: 1 }, null, []],
+  workerAutoCompact: ["", "300k", "1.5M", "100000", "300K", "1.", ".5k", "300kk", "300 k", "300k\n", "１00k", 300],
+  memoryDirs: [[], ["/m"], [""], [1]], kbDir: ["../vlad-kb", "", 1], kbRepo: ["iamhankaya/vlad-kb", "a/b/c", "a", "a.b/c_d-1", "a /b", "a/b\n", "ş/b"],
+  monitor: [{ servers: [] }, {}, { servers: [{ id: "a", agent_url: "http://x", project: "p" }] }, { servers: [{ id: "A", agent_url: "http://x", project: "p" }] },
+    { servers: [{ id: "0-a", agent_url: "https://x/y?z", project: "p", capacity_file: "c" }] }, { servers: [{ id: "-a", agent_url: "http://x", project: "p" }] },
+    { servers: [{ id: "a", agent_url: "ftp://x", project: "p" }] }, { servers: [{ id: "a", agent_url: "http://x y", project: "p" }] },
+    { servers: [{ id: "a", agent_url: "https://", project: "p" }] }, { servers: [{ id: "a", agent_url: "http://x\u00a0", project: "p" }] },
+    { servers: [{ id: "a", agent_url: "http://x", project: "" }] }, { servers: [{ id: "a", agent_url: "http://x", project: "p", capacity_file: "" }] },
+    { servers: [{ id: "a", agent_url: "http://x", project: "p", x: 1 }] }, { servers: [], x: 1 }, { servers: {} }, { servers: [1] }],
+  brain: ["mac", "Mac", "1m", "", "m-1"],
+  consoles: [[], [{ name: "tel" }], [{ name: "Tel" }], [{}], [{ name: "a", x: 1 }], "x", [1]],
+  machines: [[], M(), M({}, { port: 80 }), M({}, { port: 65535 }), M({}, { port: 70000 }), M({}, { port: "7777" }), M({}, { port: 7777, host: "192.168.1.36" }),
+    M({}, { port: 7777, host: "-x" }), M({}, { port: 7777, host: "" }), M({}, { port: 7777, bind: "0.0.0.0" }), M({}, { port: 7777, bind: "a b" }),
+    M({}, {}), M({}, { port: 7777, x: 1 }), M({ os: "beos" }), M({ os: "linux", name: "Mac" }), [{ name: "mac", os: "darwin" }],
+    M({ maxParallel: 0 }), M({ maxParallel: 2 }), M({ worktreeDir: "", roots: ["/r"], kbDir: "k" }), M({ worktreeDir: "/w", roots: ["/r"], kbDir: "k" }),
+    M({ roots: [""] }), M({ kbDir: "" }), M({ gateEnv: { proj: { A_1: "x" } } }), M({ gateEnv: { proj: { "1A": "x" } } }), M({ gateEnv: { proj: { _a: "x", b: "y" } } }),
+    M({ gateEnv: { proj: { A: 1 } } }), M({ gateEnv: { proj: "x" } }), M({ gateEnv: {} }), M({ gateEnv: [] }), M({ x: 1 }), "x", [1]],
+  projects: [{}, { a: {} }, { a: { autonomy: "pr" } }, { a: { autonomy: "x" } }, { a: { x: 1 } }, { a: 1 }, [], null],
+  extra: [1], __missing: [undefined],
 };
 
 const VALUES = {
@@ -67,6 +101,7 @@ const VALUES = {
     summary: ["", "s", 1], skills: [[], ["a"], ["a\"b"], ["a`b"], [""], [1]],
     model: ["opus", "claude-opus-5-5", "x[1m]", "-x", "", "a b", "a.b_c"], extra: [1], __missing: [undefined],
   },
+  config: CONFIG_VALUES,
 };
 
 function rng(seed) {
