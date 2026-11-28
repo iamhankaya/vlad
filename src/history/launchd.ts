@@ -19,6 +19,8 @@ export const HUNTER_INSTALL_BUDGET_MS = 60 * 60_000;
 /** cargo: ilk derleme 2 iş parçacığıyla dakikalar sürer; index: ilk tam dizin (yüz binlerce satır); short: stats/plist üretimi. */
 export const HUNTER_STEP_TIMEOUT_MS = { cargo: 35 * 60_000, index: 20 * 60_000, short: 60_000 } as const;
 const OUTPUT_TAIL = 2000;
+/** hunter `NoIndex` hatası: metin "dizin yok: …", `--json` kodu `no_index` (hunter src/error.rs). */
+const NO_INDEX = /no_index|dizin yok/;
 
 export type HunterRun = (cmd: string, args: string[], o: { env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
@@ -38,16 +40,24 @@ export interface HunterInstallerDeps {
 }
 
 /** Çıktıyı sınırlı tutar (cargo stderr'i uzun olabilir; execFile maxBuffer aşımı süreci öldürürdü): her akışın son OUTPUT_TAIL karakteri. */
-const realRun: HunterRun = (cmd, args, o) => new Promise((resolve) => {
+export const spawnBounded: HunterRun = (cmd, args, o) => new Promise((resolve) => {
   const keep = { out: "", err: "" };
   let timedOut = false;
-  const child = spawn(cmd, args, { env: o.env, stdio: ["ignore", "pipe", "pipe"] });
+  // ayrı süreç grubu: zaman aşımında cargo'nun rustc torunları da öldürülür (approver/exec.ts ile aynı ilke)
+  const child = spawn(cmd, args, { env: o.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const killGroup = (sig: NodeJS.Signals): void => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* grup yok */ } };
   const add = (k: "out" | "err") => (c: Buffer) => { keep[k] = (keep[k] + c.toString("utf8")).slice(-OUTPUT_TAIL * 4); };
   child.stdout.on("data", add("out"));
   child.stderr.on("data", add("err"));
-  const t = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); setTimeout(() => child.kill("SIGKILL"), 5000).unref(); }, o.timeoutMs);
-  child.on("error", (e) => { clearTimeout(t); resolve({ code: null, stdout: keep.out, stderr: keep.err + e.message, timedOut }); });
-  child.on("close", (code) => { clearTimeout(t); resolve({ code, stdout: keep.out, stderr: keep.err, timedOut }); });
+  let grace: NodeJS.Timeout | undefined;
+  const t = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); grace = setTimeout(() => killGroup("SIGKILL"), 5000); }, o.timeoutMs);
+  const done = (code: number | null, extra = ""): void => {
+    clearTimeout(t); if (grace) clearTimeout(grace);
+    if (timedOut) killGroup("SIGKILL"); // SIGTERM'i yok sayan torun kalmasın
+    resolve({ code, stdout: keep.out, stderr: keep.err + extra, timedOut });
+  };
+  child.on("error", (e) => done(null, e.message));
+  child.on("close", (code) => done(code));
 });
 
 const rawLaunchctl: Launchctl = (args) => new Promise((resolve) => {
@@ -80,7 +90,7 @@ export function createHunterInstaller(o: HunterInstallerDeps = {}): HunterInstal
     // onay belirteci (VMT2) torun süreçlere geçmez; launchd/approver ortamında PATH'te olmayan ~/.cargo/bin öne eklenir
     const { VLAD_MODE_TOKEN: _t, ...rest } = env;
     const childEnv: NodeJS.ProcessEnv = { ...rest, PATH: [cargoBin, env.PATH ?? ""].filter(Boolean).join(delimiter), CARGO_BUILD_JOBS: "2" };
-    return (o.run ?? realRun)(cmd, args, { env: childEnv, timeoutMs });
+    return (o.run ?? spawnBounded)(cmd, args, { env: childEnv, timeoutMs });
   };
   const fail = (what: string, r: { code: number | null; stderr: string; timedOut: boolean }): Error =>
     new Error(r.timedOut ? `${what} zaman aşımı` : `${what} başarısız (${r.code ?? "-"}): ${tail(r.stderr)}`);
@@ -101,6 +111,7 @@ export function createHunterInstaller(o: HunterInstallerDeps = {}): HunterInstal
       steps.push(`cargo install --path ${c.repo} → ${hunterBin}`);
       const st = await run(hunterBin, ["stats", "--json"], HUNTER_STEP_TIMEOUT_MS.short);
       if (st.code === 0) steps.push("dizin var; yeniden dizinlenmedi");
+      else if (!NO_INDEX.test(st.stderr)) throw fail("hunter stats", st); // G/Ç, bozuk dizin…: index çalışan watch'ın kilidine (75) takılırdı
       else {
         const ix = await run(hunterBin, ["index", "--quiet", "--threads", "2"], HUNTER_STEP_TIMEOUT_MS.index);
         if (ix.code !== 0) throw fail("hunter index", ix);
@@ -120,7 +131,8 @@ export function createHunterInstaller(o: HunterInstallerDeps = {}): HunterInstal
         const b = await lc(["bootstrap", target, plist]);
         if (b.code !== 0) {
           rmSync(plist, { force: true });
-          throw new Error(`launchctl bootstrap başarısız (${b.code}, ${HUNTER_LABEL}): ${b.stderr.trim() || b.stdout.trim()}; plist geri alındı`);
+          // önceki servis bootout edildi ve plist'i ezildi: geri yüklenmez, servis kurulu değil (yeniden `vlad hunter install`)
+          throw new Error(`launchctl bootstrap başarısız (${b.code}, ${HUNTER_LABEL}): ${b.stderr.trim() || b.stdout.trim()}; plist kaldırıldı, watch servisi kurulu değil`);
         }
         steps.push(`plist yazıldı: ${plist}`, `launchctl bootstrap ${HUNTER_LABEL}`);
       } finally {

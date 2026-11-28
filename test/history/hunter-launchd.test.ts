@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HUNTER_LABEL, HUNTER_STEP_TIMEOUT_MS, createHunterInstaller, type HunterRun } from "../../src/history/launchd.js";
+import { HUNTER_LABEL, HUNTER_STEP_TIMEOUT_MS, createHunterInstaller, spawnBounded, type HunterRun } from "../../src/history/launchd.js";
 import type { Launchctl } from "../../src/approver/launchd.js";
 
 // T20261128-09: `vlad hunter install|uninstall|status` kurucusu. Gerçek cargo/hunter/launchctl çalışmaz: hepsi sahte, ev dizini geçici.
@@ -93,6 +93,33 @@ describe("hunter launchd kurucusu", () => {
     expect(existsSync(plistPath())).toBe(false);
   });
 
+  it("stats 'dizin yok' dışında bir nedenle başarısızsa index çalıştırılmaz, kurulum durur (watch kilidi tutuyor olabilir)", async () => {
+    const calls: string[] = [];
+    const run: HunterRun = async (cmd, args) => {
+      calls.push(args[0]!);
+      if (cmd === cargo) { writeFileSync(hunterBin, "#!/bin/sh\n"); chmodSync(hunterBin, 0o755); }
+      return args[0] === "stats" ? { code: 1, stdout: "", stderr: "G/Ç hatası: disk", timedOut: false } : { code: 0, stdout: "", stderr: "", timedOut: false };
+    };
+    const l = fakeLc();
+    await expect(createHunterInstaller({ run, launchctl: l.lc, homeDir: home, env: env() }).install({ repo })).rejects.toThrow(/hunter stats başarısız.*G\/Ç/);
+    expect(calls).toEqual(["install", "stats"]);
+    expect(l.calls).toEqual([]);
+  });
+
+  it("gerçek çalıştırıcı: zaman aşımında süreç grubu (torunlar dahil) öldürülür; çıktı kuyruğu sınırlı", async () => {
+    const pidFile = join(tmp, "torun.pid");
+    // torun: arka planda uzun uyku; pid'i dosyaya yazar (yalnız geçici dizin)
+    const r = await spawnBounded("/bin/sh", ["-c", `sleep 30 & echo $! > '${pidFile}'; printf '%5000s' x; wait`], { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 300 });
+    expect(r.timedOut).toBe(true);
+    expect(r.stdout.length).toBeLessThanOrEqual(8000);
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) { try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; } }
+    expect(alive, "torun süreç öldürülmeli").toBe(false);
+    const ok = await spawnBounded("/bin/sh", ["-c", "echo merhaba; exit 3"], { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 10_000 });
+    expect(ok).toMatchObject({ code: 3, timedOut: false, stdout: "merhaba\n" });
+  });
+
   it("cargo zaman aşımı açıkça raporlanır", async () => {
     const run: HunterRun = async () => ({ code: null, stdout: "", stderr: "", timedOut: true });
     await expect(createHunterInstaller({ run, launchctl: fakeLc().lc, homeDir: home, env: env() }).install({ repo })).rejects.toThrow(/zaman aşımı/);
@@ -100,7 +127,7 @@ describe("hunter launchd kurucusu", () => {
 
   it("bootstrap başarısızsa plist geri alınır", async () => {
     const l = fakeLc("bootstrap");
-    await expect(createHunterInstaller({ run: fakeRun().run, launchctl: l.lc, homeDir: home, env: env() }).install({ repo })).rejects.toThrow(/bootstrap başarısız.*geri alındı/);
+    await expect(createHunterInstaller({ run: fakeRun().run, launchctl: l.lc, homeDir: home, env: env() }).install({ repo })).rejects.toThrow(/bootstrap başarısız.*plist kaldırıldı, watch servisi kurulu değil/);
     expect(existsSync(plistPath())).toBe(false);
   });
 

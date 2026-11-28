@@ -720,7 +720,7 @@
    "json": true,
    "console": {
     "kind": "none",
-    "reason": "servis kurulumu yalnız kullanıcının terminalinde (TTY + mod yetkisi); uzaktan konsola verilmez"
+    "reason": "servis kurulumu yalnız kullanıcının terminalinde ya da telefon onayıyla (TTY/VMT2 + mod yetkisi); uzaktan konsola verilmez"
    }
   },
   {
@@ -731,7 +731,7 @@
    "json": true,
    "console": {
     "kind": "none",
-    "reason": "servis kurulumu yalnız kullanıcının terminalinde (TTY + mod yetkisi); uzaktan konsola verilmez"
+    "reason": "servis kurulumu yalnız kullanıcının terminalinde ya da telefon onayıyla (TTY/VMT2 + mod yetkisi); uzaktan konsola verilmez"
    }
   },
   {
