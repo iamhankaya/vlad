@@ -252,6 +252,21 @@ pub fn integration_worktrees(
     if all.iter().filter(|x| x.str_field("id") == Some(id)).count() != 1 {
         return Err(Defer::Record(format!("{id}: görev dosyası tekil değil")));
     }
+    // getTask dosyayı ADINDAN bulur (findMdFile: canlı `<id>.md`, sonra arşiv ayları): çatı kendi adlı tek dosyada
+    // olmalı, aynı adlı başka dosya/dizin olmamalı — yoksa TS başka kaydı okur ya da fırlatır (alan yazılmaz)
+    let name = format!("{id}.md");
+    let own = t.file.file_name().and_then(|n| n.to_str()) == Some(name.as_str());
+    let same_name = all
+        .iter()
+        .filter(|x| x.file.file_name().and_then(|n| n.to_str()) == Some(name.as_str()))
+        .count();
+    let live = kb.tasks.join(&name);
+    if !own || same_name != 1 || (t.file != live && crate::kb::exists(&live)) {
+        return Err(Defer::Record(format!(
+            "{id}: çatı kendi adlı dosyada değil ({})",
+            t.file.display()
+        )));
+    }
     let mut projects: Vec<&str> = vec![t.str_field("project").unwrap_or_default()];
     for c in all.iter().filter(|x| x.str_field("parent") == Some(id)) {
         let p = c.str_field("project").unwrap_or_default();
@@ -597,6 +612,24 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "config"
+        );
+    }
+
+    #[test]
+    fn integration_worktrees_defers_when_parent_not_in_own_file() {
+        // TS çatıyı getTask(id) ile dosya ADINDAN bulur (findMdFile); `zz.md` içindeki çatıyı bulamaz → alan yok
+        let h = Home::new("iwf");
+        h.card("vlad", "/nonexistent/vlad");
+        h.task("zz.md", "T20261128-10", "kind: pipeline", "");
+        let all = list_tasks(&h.kb, &TaskFilter::default()).unwrap();
+        let plain = ConfigView {
+            raw: crate::json::Obj::new(),
+        };
+        assert_eq!(
+            integration_worktrees(&h.kb, &plain, &all[0], &all)
+                .unwrap_err()
+                .code(),
+            "record"
         );
     }
 }

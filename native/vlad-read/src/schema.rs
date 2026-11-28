@@ -101,15 +101,14 @@ fn date_time(s: &str) -> bool {
     crate::env::parse_iso_ms(s).is_some()
 }
 
-/// G dışı ama tarih biçimli (`YYYY-MM-DD?hh:mm:ss…`): ajv kabul edebilir → kesin ret değil, `Defer::Time`.
+/// G dışı ama `YYYY-MM-DD` ile başlayan değer: ajv kabul edebilir (ayıraç JS `\s` dahil her boşluk olabilir) → kesin
+/// ret değil, `Defer::Time`. Bilerek geniş: yanlış "belirsiz" yalnız gereksiz defer'dir, yanlış "kesin ret" fark üretir.
 fn unsure_date(s: &str) -> bool {
     let b = s.as_bytes();
     !date_time(s)
-        && b.len() >= 19
-        && b.iter().enumerate().take(19).all(|(i, c)| match i {
+        && b.len() > 10
+        && b.iter().take(10).enumerate().all(|(i, c)| match i {
             4 | 7 => *c == b'-',
-            10 => matches!(c, b'T' | b't' | b' '),
-            13 | 16 => *c == b':',
             _ => c.is_ascii_digit(),
         })
 }
@@ -562,6 +561,25 @@ mod tests {
             check_pin(&real, kind).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ajv-formats date-time tarihi `/t|\s/i` ile böler: JS `\s` (sekme, NBSP, U+2003, U+3000, U+FEFF…) ayıraç olabilir.
+    /// Tarih biçimiyle başlayan G dışı her değer belirsizdir (review T20261128-22: bulgu sessizce atlanıyordu).
+    #[test]
+    fn unsure_date_covers_unicode_space_separator() {
+        for s in [
+            "2026-11-28\u{a0}10:00:00+03:00",
+            "2026-11-28\t10:00:00+03:00",
+            "2026-11-28\u{2003}10:00:00+03:00",
+            "2026-11-28\u{3000}10:00:00Z",
+            "2026-11-28\u{feff}10:00:00Z",
+            "2026-11-28 15:15:26Z",
+        ] {
+            assert!(unsure_date(s), "{s:?}");
+        }
+        for s in ["2026-11-28T10:00:00+03:00", "dün", "2026/11/28 10:00:00"] {
+            assert!(!unsure_date(s), "{s:?}");
+        }
     }
 
     /// ajv (+ajv-formats) sonuçları: test/vlad-read/gen-schema-vectors.mjs. Rust Ok ⇒ ajv geçerli; ajv geçerli ama Rust Err
