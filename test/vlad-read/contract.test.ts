@@ -181,7 +181,10 @@ describe.skipIf(!existsSync(BIN))("vlad-read ikilisi: defer protokolü", { timeo
       const rs = runSpawn(BIN, args, { env: { VLAD_HOME: h, VLAD_READ_TRACE: "1", ...now } });
       expect(rs.status, args.join(" ")).toBe(ts.status);
       expect(rs.stdout, args.join(" ")).toBe(ts.stdout);
-      expect(rs.stderr.split("\n")[0], args.join(" ")).toMatch(new RegExp(`^vlad-read defer: (${contract.defer.codes.join("|")})(: |$)`));
+      // desteklenen argv miniHome'da yerelde cevaplanır (stderr boş); desteklenmeyen argv defer satırı yazar
+      const supported = ["task list --json", "task idle --json", "status --json --no-mark"].includes(args.join(" "));
+      if (supported) expect(rs.stderr, args.join(" ")).toBe("");
+      else expect(rs.stderr.split("\n")[0], args.join(" ")).toMatch(new RegExp(`^vlad-read defer: (${contract.defer.codes.join("|")})(: |$)`));
     }
   });
 
@@ -196,7 +199,7 @@ describe.skipIf(!existsSync(BIN))("vlad-read ikilisi: defer protokolü", { timeo
   });
 
   it("VLAD_READ_NODE çalıştırılamazsa çıkış 127 ve tek satır ileti", () => {
-    const r = runSpawn(BIN, ["task", "list", "--json"], { env: { VLAD_HOME: miniHome(), VLAD_READ_NODE: join(tmpdir(), "yok-node-vlad-read") } });
+    const r = runSpawn(BIN, ["decision", "list", "--json"], { env: { VLAD_HOME: miniHome(), VLAD_READ_NODE: join(tmpdir(), "yok-node-vlad-read") } });
     expect(r.status).toBe(contract.defer.nodeFailExit);
     expect(r.stdout).toBe("");
     expect(r.stderr).toMatch(/^vlad-read: node çalıştırılamadı: /);
