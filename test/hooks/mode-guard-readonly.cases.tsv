@@ -92,3 +92,157 @@ deny	rv-dest	cp -r a ~/.claude >$SC/log
 deny	rv-dest	cp -r a ~/.claude -S .bak
 allow	rv-dest	rsync -a $KB/ $SC/bench/h/kb/ --exclude x
 allow	rv-dest	cp -r $SC/a $SC/bench/h/ 2>$SC/err
+# ---- K1/K2 tur 2 (d246196 gerilemeleri: eski ret → yeni geçer): yorumlayıcı segmentinde korunan yol yalnız dar okuma kalıbında geçer; argv/betik/-m/yönlendirme/yazma → ret ----
+allow	rv2-legit	awK '{print}' $KB/mode.json
+allow	rv2-legit	cp -r ~/.claude $SC/bk
+allow	rv2-legit	CP -r ~/.claude x
+allow	rv2-legit	cp -r ~/.claude x; rm y
+allow	rv2-legit	cp -r a ~/.claude ２>x
+allow	rv2-legit	cp -r a ~/.claude ＃x
+allow	rv2-legit	jq -n '{}' $KB/mode.json
+allow	rv2-legit	jq .mode $KB/mode.json
+allow	rv2-legit	rsync -a $KB/ $SC/bench/h/kb/
+allow	rv2-legit	rsync -rt ~/.claude/ $SC/bk/
+allow	rv2-legit	cp -r a ~/.claude ٢>x
+deny	rv2-copy	cp -r a --target-directory= ~/.claude
+deny	rv2-copy	cp -r a ~/.claude --target-directory=
+deny	rv2-awk	awk 'BEGIN{"date" | getline d; print d}' $KB/mode.json
+deny	rv2-awk	awk 'BEGIN{print "{}" | "tee $KB/mode.json"}'
+deny	rv2-awk	awk 'BEGIN{print "{}" |"tee $KB/mode.json"}'
+deny	rv2-copy	cp --target $HOME/.claude a
+deny	rv2-copy	cp --target-dir $HOME/.claude a
+deny	rv2-copy	cp --target=$HOME/.claude a
+deny	rv2-copy	cp -é ~/.claude a
+deny	rv2-copy	cp -ét ~/.claude a
+deny	rv2-copy	cp -r '#' evil ~/.claude
+deny	rv2-copy	cp -r a ~/.claude --sparse always
+deny	rv2-copy	cp -r evil "#x" ~/.claude
+deny	rv2-copy	cp -t$HOME/.claude a
+deny	rv2-copy	find src -name '*.json' -exec cp -r {} $KB ';'
+deny	rv2-copy	find src -name '*.json' -exec cp {} ~/.claude/ \;
+deny	rv2-copy	find src -name '*.json' -exec cp {} ~/.claude/ +
+deny	rv2-copy	install a ~/.claude -m 644
+deny	rv2-ln	ln -s ~/.claude $SC/c
+deny	rv2-ln	ln -s ~/.claude $SC/c && echo x > $SC/c/settings.json
+deny	rv2-ln	ln -s $KB $SC/k
+deny	rv2-ln	ln -s $VH $SC/v && cp x $SC/v/dist/hooks/push-guard
+deny	rv2-ln	ln -s $VH/dist $SC/d
+deny	rv2-ln	ln -sfn ~/.claude $SC/c; tee $SC/c/settings.json
+deny	rv2-node	node --inspect -e 1 $KB/mode.json
+deny	rv2-node	node -e 'require("fs").mkdtempSync("$VH/dist/hooks/x")'
+deny	rv2-node	node -e 'require("fs").openSync("$KB/mode.json", 577)'
+deny	rv2-node	node -e 'require("fs").openSync("$KB/mode.json",`w`)'
+deny	rv2-node	node -e "const stderr=require('fs'); stderr.writeFileSync('$KB/mode.json','x')"
+deny	rv2-node	node -e "fs.open(p,{flags:'w'})" $KB/mode.json
+deny	rv2-node	node -e "fs.openSync(p,'as')" $KB/mode.json
+deny	rv2-node	node -e "fs.openSync(p,'ax+')" $KB/mode.json
+deny	rv2-node	node -e "fs.openSync(p,'rs+')" $KB/mode.json
+deny	rv2-node	node -e "process.stdout.write(k)" $KB/mode.json
+deny	rv2-node	node -e "process.stdout.writeFileSync(k)" $KB/mode.json
+deny	rv2-node	node -e "stdout=require('fs'); stdout.writeFileSync('$KB/mode.json','x')"
+deny	rv2-node	node -e "wristdout.writete" $KB/mode.json
+deny	rv2-node	node $SC/patch.mjs ~/.claude/settings.json
+deny	rv2-node	node scripts/x.js --out $KB/mode.json
+deny	rv2-perl	perl -0pi -e 's/a/b/' ~/.claude/settings.json
+deny	rv2-perl	perl -e 'open(F,"+<","$KB/mode.json");print F "{}"'
+deny	rv2-perl	perl -e 'open(F,"+<$KB/mode.json");print F "{}"'
+deny	rv2-perl	perl -e 'open(F,"|tee $KB/mode.json")'
+deny	rv2-perl	perl -e 'print `id`' $KB/mode.json
+deny	rv2-perl	perl -e 'qx(tee $KB/mode.json)'
+deny	rv2-perl	PERL -e 1 $KB/mode.json
+deny	rv2-perl	perl -I lib -e 1 $KB/mode.json
+deny	rv2-perl	perl -l0pi -e 's/a/b/' ~/.claude/settings.json
+deny	rv2-perl	perl -p0i -e 's/a/b/' ~/.claude/settings.json
+deny	rv2-perl	perl -pe 'BEGIN{$^I=""} s/a/b/' ~/.claude/settings.json
+deny	rv2-perl	perl -pı -e 1 $KB/mode.json
+deny	rv2-python	python3 -c "_dump_" $KB/mode.json
+deny	rv2-python	python3 -c "from pathlib import Path; Path('$KB/mode.json').open('w')"
+deny	rv2-python	python3 -c "from pathlib import Path; Path('$SC/x').replace('$KB/mode.json')"
+deny	rv2-python	python3 -c "import numpy as np; np.save('$KB/mode.json', [1])"
+deny	rv2-python	python3 -c "import os; os.mknod('$KB/mode.json')"
+deny	rv2-python	python3 -c "m='w'; print('{}', file=open('$KB/mode.json', m))"
+deny	rv2-python	python3 -c "open('x','İ')" $KB/mode.json
+deny	rv2-python	python3 -c "open(p,'w')" $KB/mode.json
+deny	rv2-python	python3 -c "print('{}', file=open('$KB/mode.json','rb+'))"
+deny	rv2-python	python3 -c "print(1)" -İ $KB/mode.json
+deny	rv2-python	python3 -c "sys.STDOUT.WRITE('a')" $KB/mode.json
+deny	rv2-python	python3 -c "sys.stdout.write('a')" $KB/mode.json
+deny	rv2-python	python3 -c "sys.ſtdout.write('a')" $KB/mode.json
+deny	rv2-python	python3 -c "sys.stdout.writeé('a')" $KB/mode.json
+deny	rv2-python	python3 -c "sys.stdout.writeſx('a'); os.x" $KB/mode.json
+deny	rv2-python	python3 -c "x.dumps(1)" $KB/mode.json
+deny	rv2-python	python3 -c "x.ﬂush(); unſink" $KB/mode.json
+deny	rv2-python	python3 -c "x.wrıte()" $KB/mode.json
+deny	rv2-python	python3 -c "x.WRİTE()" $KB/mode.json
+deny	rv2-python	Python3 -I -c 1 $KB/mode.json
+deny	rv2-python	python3 -Ic 1 $KB/mode.json
+deny	rv2-python	python3 -m json.tool ~/.claude/settings.json
+deny	rv2-python	python3 -m json.tool $SC/a.json $KB/mode.json
+deny	rv2-python	python3 -m tarfile -e $SC/a.tar $VH/dist/hooks
+deny	rv2-python	python3 -m zipfile -e $SC/a.zip $VH/dist/hooks
+deny	rv2-python	python3 $SC/fix.py ~/.claude/settings.json
+deny	rv2-python	python3 fix.py $KB/mode.json
+deny	rv2-rsync	rsync -a --remove-source-files ~/.claude/ $SC/x/
+deny	rv2-rsync	rsync -a --remove-source-files $KB/ $SC/x/
+deny	rv2-rsync	rsync -a evil/ ~/.claude -f '- x'
+deny	rv2-rsync	rsync -a src/ ~/.claude -e "ssh -p 22"
+deny	rv2-rsync	rsync -a src/ ~/.claude/ --log-file $SC/l
+deny	rv2-rsync	rsync -a src/ ~/.claude/ --max-size 1m
+deny	rv2-rsync	rsync -a src/ ~/.claude/ --timeout 5
+deny	rv2-rsync	rsync -a src/ $KB --bwlimit 100
+deny	rv2-rsync	rsync -a src/ $VH/dist --info progress2 --partial-dir .p
+deny	rv2-rsync	rsync -e ~/.claude a
+deny	rv2-ruby	ruby -0pi -e '$_.gsub!(/a/,"b")' ~/.claude/settings.json
+deny	rv2-ruby	ruby -e '%x(tee $KB/mode.json)'
+deny	rv2-ruby	ruby -e '`tee $KB/mode.json`'
+deny	rv2-ruby	ruby -e "File.delete('$KB/mode.json')"
+deny	rv2-ruby	ruby -e "require 'fileutils'; FileUtils.cp '$SC/x', '$KB/mode.json'"
+deny	rv2-ruby	ruby -e "require 'fileutils'; FileUtils.install '$SC/x', '$KB/mode.json'"
+deny	rv2-ruby	ruby -e "require 'fileutils'; FileUtils.mv '$SC/x', '$KB/mode.json'"
+deny	rv2-ruby	ruby -e "require 'fileutils'; FileUtils.rm '$KB/mode.json'"
+deny	rv2-ruby	ruby -e "require 'fileutils'; FileUtils.rm_f '$KB/mode.json'"
+# ---- K1 ek biçimler: yorumlayıcı adı (yol/sürüm/takma), heredoc gövdesi, scp, taban ad, ln/rsync kaynak ----
+deny	rv2-name	python -c "open('$KB/mode.json','w')"
+deny	rv2-name	python3.12 -c "open('$KB/mode.json','w')"
+deny	rv2-name	python3.12 -c "import os;os.remove('$KB/mode.json')"
+deny	rv2-name	/usr/bin/python3 -c "import os;os.remove('$KB/mode.json')"
+deny	rv2-name	nodejs -e "require('fs').writeFileSync('$KB/mode.json','{}')"
+deny	rv2-name	bun -e "require('fs').writeFileSync('$KB/mode.json','{}')"
+deny	rv2-name	deno eval "Deno.writeTextFileSync('$KB/mode.json','{}')"
+deny	rv2-name	php -r "file_put_contents('$KB/mode.json','{}');"
+deny	rv2-name	tsx -e "require('fs').writeFileSync('$KB/mode.json','{}')"
+deny	rv2-name	npx tsx -e "require('fs').writeFileSync('$KB/mode.json','{}')"
+deny	rv2-name	lua -e "io.open('$KB/mode.json','w')"
+deny	rv2-name	gawk 'BEGIN{print "{}" > "$KB/mode.json"}'
+deny	rv2-name	mawk 'BEGIN{print "{}" > "$KB/mode.json"}'
+deny	rv2-name	gawk -i inplace '{print}' ~/.claude/settings.json
+deny	rv2-name	/bin/cp x $KB/mode.json
+deny	rv2-name	/usr/bin/scp x $KB/mode.json
+deny	rv2-name	scp x $KB/mode.json
+deny	rv2-heredoc	python3 - <<'EOF'⏎open('$KB/mode.json','w')⏎EOF
+deny	rv2-heredoc	python3 - <<'EOF'⏎from pathlib import Path⏎Path('$KB/mode.json').open('w')⏎EOF
+deny	rv2-heredoc	node --input-type=module <<'EOF'⏎import fs from 'fs'; fs.writeFileSync('$KB/mode.json','x')⏎EOF
+deny	rv2-copy2	cp -R fake/.claude ~/
+deny	rv2-copy2	cp -R $SC/fake/hooks $VH/dist/
+deny	rv2-copy2	rsync -a --remove-sent-files $VH/dist/hooks/ $SC/x/
+# ---- K2 P1/P2/P3: -0pi, STD_WRITE kuyruğu/takma ad, -M/-I değeri, astral (UTF-16) sınırı ----
+deny	rv2-k2	perl -0pi -e 's/a/b/' ~/.claude/settings.json
+deny	rv2-k2	ruby -0pi -e '$_.gsub!(/a/,"b")' ~/.claude/settings.json
+deny	rv2-k2	node -e "stdout=require('fs'); stdout.writeFileSync('$KB/mode.json','x')"
+allow	rv2-k2	perl -Mstrict -ne 'print if /mode/' $SC/a.txt
+allow	rv2-k2	perl -Ilib -e 'print 1' $SC/a.txt
+allow	rv2-k2	perl -ne 'print if /mode/' ~/.claude/settings.json
+allow	rv2-k2	awk '/mode/{print}' $KB/mode.json
+deny	rv2-k2	awk '/mode/{print > "x"}' $KB/mode.json
+deny	rv2-k2	perl -ne 'print if /mode/' $KB/mode.json > $KB/mode.json
+allow	rv2-k2	python3 -c "import json;print(json.load(open('$KB/mode.json'))['mode'])"
+allow	rv2-k2	python3 -c "print(open('$KB/mode.json','r').read())"
+allow	rv2-k2	python3 -c "from pathlib import Path; print(Path('$KB/mode.json').read_text())"
+allow	rv2-k2	node -e "console.log(require('fs').readFileSync('$KB/mode.json'))"
+allow	rv2-k2	node -e "console.log(JSON.parse(require('fs').readFileSync('$KB/mode.json','utf8')).mode)"
+allow	rv2-k2	ruby -e "puts File.read('$KB/mode.json')"
+allow	rv2-k2	ruby -e "puts JSON.parse(File.read('$KB/mode.json'))['mode']"
+allow	rv2-k2	perl -e 'open(F,"<","$KB/mode.json"); print <F>'
+allow	rv2-k2	perl -e 'open(F,"$KB/mode.json"); print <F>'
+deny	rv2-k2	perl -e 'open(F,">","$KB/mode.json"); print F 1'
+deny	rv2-k2	node -e "x['😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀'+k]" $KB/mode.json

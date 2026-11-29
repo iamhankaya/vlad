@@ -77,30 +77,167 @@ function protectedPath(p: string, kbDir: string | null, ctx: GuardCtx, anyDir = 
 
 // shortcut: bilinmeyen yazan araç, değişkenle kurulan yol/komut adı ve `node -e` içindeki birleştirilmiş yol kaçar; kesin sınır imzalı token (ayrı iş).
 /** Kesin yazıcılar: korunan yolun anılması (herhangi bir argüman) yazma sayılır (F-vlad-350: `sh`/`bash` betik yolunu göremediğimiz için burada kalır). */
-const WRITE_TOOL = /(?:^|\s)(?:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|sh|bash|zsh|pwsh|powershell|sponge|patch|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?=\s|$)|\bsed\b[^|;&]*\s(?:-[a-z]*i|--in-place)|\bgit\s+(?:apply|checkout|restore)\b/i;
+const WRITE_TOOL = /(?:^|\s)(?:\S*\/)?(?:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|sh|bash|zsh|pwsh|powershell|sponge|patch|ed|curl|wget|rsync|scp|set-content|out-file|remove-item|ni|sc)(?=\s|$)|\bsed\b[^|;&]*\s(?:-[a-z]*i|--in-place)|\bgit\s+(?:apply|checkout|restore)\b/i;
 /**
  * F-vlad-350: yorumlayıcılar (`node -e`, `python3 -c`, `perl`, `ruby`, `awk`) yalnız programlarında yazma göstergesi varsa yazıcı sayılır; yoksa korunan yol/`[...]`/`.json`
  * anmaları salt okumadır (jq dosya yazamaz: listeden çıktı). API göstergeleri komutun tamamında (tırnak içi program metni dahil, APFS katlı) aranır; yönlendirme (`>`) ayrıca
  * redirectTargets ile denetlenir; `-i` bayrağı yalnız kendi segmentinde. Kapsam: yazma API'leri, `open(…,'w'|'a'|'x'|'+')`, `-i`/`--in-place`/`inplace`, süreç/kabuk başlatma ve
  * dinamik kaçırma (getattr, `['wri'+'te']`, atob, \xNN). En iyi çaba: ad parçalama ya da dosyadan okunan program metni kaçar (yukarıdaki shortcut).
  */
-const INTERP = /(?:^|\s)(?:perl|python3?|node|ruby|awk)(?=\s|$)/i;
-const INTERP_WRITE = /write|append|trunc|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utime|touch|mkfifo|savefig|to_csv|to_json|to_file|tofile|pickle|\bdump\b|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|\bchr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\bfunction\s*\(|\bimport\s*\(|\[[^\]"'`]*["'`][^\]]{0,200}\+|\.(?:rm|cp)\w*\(|\bos\.(?:replace|open|fdopen)|sysopen|o_(?:wr|rd|creat|append)|wronly|file\.new|file::|logging|sqlite|shelve|dbm|\bprint\w*[^;]{0,200}>|["']\+?>|--in-place|inplace/i;
+const INTERP = /(?:^|\s)(?:\S*\/)?(perl\d*|python[0-9.]*|node(?:js)?|ruby|[gmn]?awk|bun|deno|php|tsx|lua(?:jit)?)(?=\s|$)/i;
+/** Yorumlayıcı sözcüğü argüman olarak geçen salt okuma komutları (`grep node f`): yorumlayıcı sayılmaz. */
+const READ_CMDS = /^(?:\S*\/)?(?:grep|egrep|fgrep|cat|head|tail|wc|ls|less|more|stat)(?=\s|$)/i;
+/** Heredoc (`<<EOF`, `<<-'EOF'`; `<<<` değil): gövde satırları ayrı segment olur, yorumlayıcı sözcüğü başka segmentte kalır. */
+const HEREDOC = /<<(?!<)-?\s*["'\\]?\w/;
+const INTERP_WRITE = /write|append|trunc|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utime|touch|mkfifo|mknod|mkdtemp|savefig|to_csv|to_json|to_file|tofile|pickle|\bdump\b|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|\bchr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\bfunction\s*\(|\bimport\s*\(|\[[^\]"'`\[]*["'`][^\]\[]*\+|\.(?:rm|cp)\w*\(|\bos\.(?:replace|open|fdopen)|sysopen|o_(?:wr|rd|creat|append)|wronly|file\.new|file::|logging|sqlite|shelve|dbm|--in-place|inplace|\$\^i/i;
 /** `open` + dosya kipi dizesi (`,'w'`, `mode='a'`, `flag:'w'`): iki ayrı doğrusal sınama (tek regex'te `open…[\s\S]*…` ikinci dereceden geri izleme yapar). */
 const OPEN_WORD = /\b(?:open\w*|zipfile|tarfile|gzip|bz2|lzma)\b/i;
 const OPEN_MODE = /(?:,|\bmode\s*=|\bflag\s*:)\s*\\?["'][rwax]?[+wax][bt]*\\?["']/i;
 /** `process.stdout.write` / `sys.stdout.write` salt okuma çıktısıdır: göstergeden önce silinir (başka `.write` yine gösterge). */
-const STD_WRITE = /std(?:out|err)\.write\w*/gi;
-const INTERP_FLAG_I = /(?:^|\s)-[A-Za-z]*i/; // perl/ruby `-i`, `-pi`, `-i.bak` (harf duyarlı: python `-I` yazma değildir)
-/** tar/unzip: hedef dizin her konumda olabilir (`-C`, `-d`); kopyalama hedefi-yalnız kuralı bunlara uygulanmaz. */
-const COPY_ANYARG = /(?:^|\s)(?:tar|unzip)(?=\s|$)/i;
+const STD_WRITE = /(?:process|sys)\.std(?:out|err)\.write(?=\s*\()/gi;
+/** perl/ruby `-i`, `-pi`, `-0pi`, `-p0i`, `-i.bak` (harf duyarlı: python `-I` yazma değildir); `-M`/`-I`/`-F`/`-m` değeri bayrak sayılmaz (`-Mstrict`, `-Ilib`). */
+const INTERP_FLAG_I = /(?:^|\s)-[0-9A-EG-HJ-LN-Za-ln-z]*i/;
+/** awk/perl/ruby programında kabuk çalıştırma/ters tırnak/boru: okuma beyaz listesine alınmaz. */
+const SHELLISH = /[`|]|qx|%x|\bgetline\b/i;
+/** Korunan yolun bulunduğu segmentte yorumlayıcı yalnız şu okuma kalıplarında yolu anabilir (yol dizesi tam ve tek başına: birleştirme/değişken yok). */
+const PATHW = String.raw`[^\s'"\x60,()|<>;&]+`;
+const Q = String.raw`["']`;
+const READ_FORMS: RegExp[] = [
+  // python: open(P[, 'r'|'rb'|'rt'][, encoding='x']) ; Path(P).read_text()/read_bytes()
+  new RegExp(String.raw`\bopen\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?(?:,\s*encoding\s*=\s*${Q}[\w-]+${Q}\s*)?\)`, "gi"),
+  new RegExp(String.raw`\bPath\(\s*${Q}${PATHW}${Q}\s*\)\.read_(?:text|bytes)\(\s*\)`, "gi"),
+  // node: readFileSync/existsSync/statSync/readdirSync(P[, 'enc'|{encoding:'enc'}])
+  new RegExp(String.raw`\b(?:readFileSync|existsSync|statSync|readdirSync)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*(?:${Q}[\w-]+${Q}|\{\s*encoding\s*:\s*${Q}[\w-]+${Q}\s*\})\s*)?\)`, "gi"),
+  // ruby: File.read/readlines/foreach/exist?(P) ; File.open(P[, 'r']) ; open(P)
+  new RegExp(String.raw`\bFile\.(?:read|readlines|foreach|exist\?|open)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?\)`, "gi"),
+  // perl: open(F,'<',P) ; open(F,'<P') ; open(F,P) / open F, P; (kipsiz iki bağımsız değişken: okuma)
+  new RegExp(String.raw`\bopen\s*\(\s*\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*\)`, "gi"),
+  new RegExp(String.raw`\bopen\s+\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*;`, "gi"),
+];
+interface Word { w: string; q: boolean }
+/** Segmenti kabuk gibi sözcüklere böler: tırnaklar kalkar (`q`: sözcükte tırnak vardı); tırnaksız `<`/`>` yönlendirmeleri ve hedef sözcükleri atılır. */
+function shWords(raw: string): Word[] {
+  const out: Word[] = []; let cur = "", has = false, q = false, quote: string | null = null, skip = false;
+  const flush = (): void => { if (has) { if (skip) skip = false; else out.push({ w: cur, q }); } cur = ""; has = false; q = false; };
+  const c = raw.replace(/\\\r?\n/g, "");
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i]!;
+    if (quote) { if (ch === quote) quote = null; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; has = true; q = true; continue; }
+    if (ch === "\\") { cur += c[++i] ?? ""; has = true; continue; }
+    if (/\s/.test(ch)) { flush(); continue; }
+    if (ch === "<" || ch === ">") {
+      if (has && !q && /^[0-9]+$/.test(cur)) { cur = ""; has = false; } // fd numarası (`2>err`)
+      flush();
+      while (c[i + 1] === "<" || c[i + 1] === ">") i++;
+      skip = true; continue;
+    }
+    cur += ch; has = true;
+  }
+  flush();
+  return out;
+}
+/** Yorumlayıcı adının türü: awk | perl | ruby | other (ilk eşleşen sözcük). */
+function interpKind(foldedClean: string): string {
+  const m = INTERP.exec(foldedClean);
+  const n = (m?.[1] ?? "").toLowerCase();
+  return n.endsWith("awk") ? "awk" : n.startsWith("perl") ? "perl" : n === "ruby" ? "ruby" : "other";
+}
+/** awk/perl satır içi program + dosya işleneni (`awk '/x/{print}' P`, `perl -ne '…' P`): program yazamıyorsa işlenenler okumadır; işlenen sözcükleri döner (null = kalıp değil). */
+function operandReads(raw: string, kind: string): Set<string> | null {
+  const w = shWords(raw);
+  const k = w.findIndex((x) => INTERP.test(" " + fold(x.w)));
+  if (k < 0 || (kind !== "awk" && kind !== "perl")) return null;
+  let i = k + 1, prog: string | undefined;
+  if (kind === "awk") {
+    while (i < w.length && w[i]!.w.startsWith("-")) {
+      const f = w[i]!.w;
+      if (f === "-F" || f === "-v") i += 2; else if (/^-F\S/.test(f)) i += 1; else return null;
+    }
+    prog = w[i++]?.w;
+  } else {
+    let np = false;
+    while (i < w.length && w[i]!.w.startsWith("-")) {
+      const f = w[i]!.w;
+      if (/^-[nplaw0-9]+$/.test(f)) { np = np || /[np]/.test(f); i++; }
+      else if (/^-[nplaw0-9]*e$/.test(f)) { np = np || /[np]/.test(f); prog = w[i + 1]?.w; i += 2; break; }
+      else return null;
+    }
+    if (!np) return null;
+  }
+  if (prog === undefined || /[>|`$]|\bsystem\b|\bgetline\b|@|\b(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|print\s*\{|printf\s*\{)\b/i.test(prog)) return null;
+  const ops = w.slice(i).map((x) => x.w);
+  if (ops.length === 0 || ops.some((x) => /^-|[=<>|;&\s]/.test(x) || x === "-")) return null;
+  return new Set(ops);
+}
+/** Yorumlayıcı segmentinde korunan yol yalnız okuma kalıplarındaysa: tarama metni (okuma kalıpları silinmiş) ve işlenen kümesi; değilse null (tüm segment taranır). */
+function interpReadScan(clean: string, raw: string, foldedClean: string, foldedCmd: string): { text: string; drop: Set<string> } | null {
+  const kind = interpKind(foldedClean);
+  if (INTERP_WRITE.test(foldedCmd) || (OPEN_WORD.test(foldedCmd) && OPEN_MODE.test(foldedCmd)) || INTERP_FLAG_I.test(foldedClean)) return null;
+  if (kind !== "other" && SHELLISH.test(foldedClean)) return null;
+  let text = clean;
+  for (const r of READ_FORMS) text = text.replace(r, " ");
+  return { text, drop: operandReads(raw, kind) ?? new Set() };
+}
+/** Ayrı değer alan uzun seçenekler (`--suffix .bak`, `--exclude x`): değer işlenen sayılmaz. */
+const VALUE_LONG = new Set(["--suffix", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh", "--backup-dir", "--chmod", "--chown", "--rsync-path", "--files-from"]);
+/** Değer almayan bilinen uzun seçenekler; başka her uzun seçenek (kısaltmalar dahil) hedeften emin olunamaması sayılır. */
+const KNOWN_LONG = new Set(["--recursive", "--archive", "--force", "--verbose", "--preserve", "--update", "--dry-run", "--no-clobber", "--remove-destination", "--parents", "--dereference", "--no-dereference", "--interactive", "--link", "--symbolic", "--relative", "--backup", "--compress", "--progress", "--delete", "--partial", "--human-readable", "--times", "--perms", "--links", "--checksum", "--quiet", "--no-target-directory"]);
+/** Komut başına ayrı değer alan kısa seçenek harfleri; `t` yalnız cp/install'da hedef dizindir (rsync `-t` = zaman damgası). */
+const VALUE_SHORT: Record<string, string> = { cp: "S", install: "Smog", rsync: "eBTfM", scp: "PioFScClJD" };
+/** Kopyalama komutu (cp/install/rsync/scp) için hedef ve kaynak işlenenler; hedeften emin olunamıyorsa null (çağıran tüm argümanları denetler). */
+function copyInfo(raw: string, cmdName: string): { dests: string[]; synth: string[] } | null {
+  if (!(cmdName in VALUE_SHORT)) return null;
+  const w = shWords(raw);
+  const k = w.findIndex((x) => fold(basename(x.w)).toLowerCase() === cmdName);
+  if (k < 0) return null;
+  const args = w.slice(k + 1);
+  if (args.some((x) => /[$()#{}\s]|^[<>]/.test(x.w) || (x.q && /^[#<>]/.test(x.w)) || x.w === ";" || x.w === "+" || x.w === "-exec")) return null;
+  if (args.some((x) => /^--remove-(?:source|sent)-files$/.test(x.w))) return null;
+  const ops: string[] = [], tgt: string[] = [];
+  let endOpts = false;
+  const valLetters = VALUE_SHORT[cmdName]!, tShort = cmdName === "cp" || cmdName === "install";
+  for (let i = 0; i < args.length; i++) {
+    const x = args[i]!.w;
+    if (endOpts || !x.startsWith("-") || x === "-") { ops.push(x); continue; }
+    if (x === "--") { endOpts = true; continue; }
+    if (x.startsWith("--")) {
+      const name = x.split("=")[0]!, hasVal = x.includes("=");
+      if (name === "--target-directory") { if (hasVal) tgt.push(x.slice(x.indexOf("=") + 1)); else if (args[i + 1] !== undefined) tgt.push(args[++i]!.w); }
+      else if (VALUE_LONG.has(name)) { if (!hasVal) i++; }
+      else if (!KNOWN_LONG.has(name) || hasVal) return null;
+      continue;
+    }
+    if (!/^-[A-Za-z]+$/.test(x)) return null;
+    for (let j = 1; j < x.length; j++) {
+      const ch = x[j]!, last = j === x.length - 1;
+      if (valLetters.includes(ch) || (ch === "t" && tShort)) {
+        if (!last) return null; // `-m644`, `-t<dizin>`: bitişik değer
+        if (args[i + 1] !== undefined) { const v = args[++i]!.w; if (ch === "t") tgt.push(v); }
+      }
+    }
+  }
+  const slash = (d: string): string => d.replace(/\/+$/, "");
+  if (tgt.length === 0 && ops.length < 2) return null; // tek işlenen: hedef/kaynak belirsiz
+  if (tgt.some((t) => t === "")) return null; // `--target-directory= x`: boş değer
+  const dests = tgt.length > 0 ? tgt : [ops[ops.length - 1]!];
+  const srcs = tgt.length > 0 ? ops : ops.slice(0, -1);
+  const synth: string[] = [];
+  for (const s of srcs) { // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (rsync `src/` = içerik, dizin değil)
+    if (cmdName === "rsync" && s.endsWith("/")) continue;
+    const b = basename(slash(s));
+    if (b && b !== "." && b !== "..") for (const d of dests) synth.push(`${slash(d)}/${b}`);
+  }
+  return { dests, synth };
+}
+const COPY_CMD = /(?:^|\s)(?:\S*\/)?(cp|install|rsync|ln|scp|tar|unzip)(?=\s|$)/gi;
 const SEP_TOKEN = /[\s;&|<>(),='"]+/;
 
 /** Komutu tırnak dışındaki ayraçlarda (`;`, `&&`, `||`, `|`, `(`, `$(`, backtick, satır sonu) parçalara böler; tırnak içeriği kalır, tırnak/ters bölü karakterleri atılır. */
 function segments(cmd: string): string[] { return segmentsEx(cmd).map((x) => x.s); }
 /** `pre`/`post`: parçayı açan/kapatan ayraç (`&&`/`||` birleşik); cd'nin kapsamını (alt kabuk/boru/arka plan) anlamak için. */
-function segmentsEx(cmd: string): { s: string; pre: string; post: string }[] {
-  const raw: { s: string; pre: string; post: string }[] = []; let cur = "", pre = ""; let q: string | null = null;
+function segmentsEx(cmd: string): { s: string; raw: string; pre: string; post: string }[] {
+  const out: { s: string; raw: string; pre: string; post: string }[] = []; let cur = "", pre = "", st = 0; let q: string | null = null;
   const c = cmd.replace(/\\\r?\n/g, "");
   for (let i = 0; i < c.length; i++) {
     const ch = c[i]!;
@@ -108,11 +245,11 @@ function segmentsEx(cmd: string): { s: string; pre: string; post: string }[] {
     if (ch === '"' || ch === "'") { q = ch; continue; }
     if (ch === "\\") { cur += c[++i] ?? ""; continue; }
     if (ch === "|" && c[i - 1] === ">") { cur += ch; continue; } // F-vlad-412: `>|` noclobber yönlendirmesi bölünmez
-    if (";&|(`\n".includes(ch)) { raw.push({ s: cur, pre, post: (ch === "&" || ch === "|") && c[i + 1] === ch ? ch + ch : ch }); cur = ""; pre = ch; continue; }
+    if (";&|(`\n".includes(ch)) { out.push({ s: cur, raw: c.slice(st, i), pre, post: (ch === "&" || ch === "|") && c[i + 1] === ch ? ch + ch : ch }); cur = ""; pre = ch; st = i + 1; continue; }
     cur += ch;
   }
-  raw.push({ s: cur, pre, post: "" });
-  return raw.map((x) => ({ ...x, s: x.s.trim() })).filter((x) => x.s);
+  out.push({ s: cur, raw: c.slice(st), pre, post: "" });
+  return out.map((x) => ({ ...x, s: x.s.trim(), raw: x.raw.trim() })).filter((x) => x.s);
 }
 /** Komut konumundaki `vlad mode <x>`: segment başı, öncesinde yalnız ortam atamaları/sarmalayıcılar (env, sudo, npx, node …) olabilir. */
 const MODE_CMD = /^(?:[\w.-]+=\S*\s+|(?:env|command|exec|nohup|time|sudo|npx|tsx|node)\b(?:\s+-\S+(?:\s+[A-Z_]+)?)*\s+)*(?:\S*[/\\])?(?:vlad|cli)(?:\.(?:cmd|exe|js|mjs|ts|ps1))?(?:\s+-\S+)*\s+mode\b\s*(\S*)/i;
@@ -138,8 +275,8 @@ function altLoose(cmd: string): string {
   }
   return out;
 }
-const DESTROY = /(?:^|\s)(?:rm|mv|rmdir|unlink|shred|trash(?:-put)?)(?=\s|$)/i;
-const COPYISH = /(?:^|\s)(?:cp|install|rsync|ln|scp|tar|unzip)(?=\s|$)/i;
+const DESTROY = /(?:^|\s)(?:\S*\/)?(?:rm|mv|rmdir|unlink|shred|trash(?:-put)?)(?=\s|$)/i;
+const COPYISH = /(?:^|\s)(?:\S*\/)?(?:cp|install|rsync|ln|scp|tar|unzip)(?=\s|$)/i;
 const CD_PRE = new Set(["{", "then", "do", "else", "!", "builtin", "command", "if", "elif", "while", "until", "time"]);
 /** Segmentte `cd`/`pushd`/`chdir` (başta ya da `{`/`then`/`builtin` … sonrası); seçenekler atlanır, yönlendirme hedef sayılmaz. target yoksa HOME. */
 function cdOf(seg: string): { target?: string } | null {
@@ -150,24 +287,6 @@ function cdOf(seg: string): { target?: string } | null {
   while (k < w.length && /^(?:--|-[LPe@]+)$/.test(w[k]!)) k++;
   const t = w[k];
   return t === undefined || /^\d*[<>]/.test(t) ? {} : { target: t.replace(/[;)]+$/, "") };
-}
-/** Ayrı değer alan seçenekler (`-S .bak`, `rsync -e ssh`, `--exclude x`): değeri işlenen sayılmaz (son işlenen yanlış seçilip hedef atlanmasın). */
-const VALUE_OPTS = new Set(["-S", "-e", "--suffix", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh", "--backup-dir", "--chmod", "--chown", "--rsync-path", "--files-from"]);
-/** cp/install/rsync/ln/scp hedef işlenenleri: son işlenen, `-t DIR` / `-xt DIR` / `--target-directory DIR` / `--target-directory=DIR`. Yorum (`#…`) ve yönlendirme sözcükleri/hedefleri atlanır. */
-function copyDests(seg: string): string[] {
-  const w = seg.split(/\s+/).filter(Boolean), out: string[] = [];
-  let last: string | null = null;
-  for (let i = 0; i < w.length; i++) {
-    const x = w[i]!;
-    if (x.startsWith("#")) break;
-    if (/^\d*[<>]/.test(x)) { if (/^\d*[<>]+$/.test(x)) i++; continue; } // `>log` / `2>err` / `> log`: yönlendirme, işlenen değil
-    if (/^--target-directory=/.test(x)) out.push(x.slice(x.indexOf("=") + 1));
-    else if (x === "--target-directory" || /^-[A-Za-z]*t$/.test(x)) { if (w[i + 1] !== undefined) out.push(w[++i]!); }
-    else if (VALUE_OPTS.has(x)) i++;
-    else if (!x.startsWith("-")) last = x;
-  }
-  if (last !== null) out.push(last);
-  return out;
 }
 const RELATIVE_PROTECTED_NAME = ["settings.json", "settings.local.json", "vlad.config.json", "vlad.config.local.json"];
 
@@ -183,20 +302,31 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
   // Windows: segments() ters eğik çizgiyi kabuk kaçışı sayıp siler (C:\Users → C:Users); sürücü harfli joker yolları kaçmasın diye ham sözcükler de denetlenir (yalnız daha sıkı)
   const foldedCmd = fold(cmd).replace(STD_WRITE, "");
   const rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean);
-  for (const { s: seg, pre, post } of segmentsEx(cmd)) {
+  const heredocInterp = HEREDOC.test(cmd) && INTERP.test(fold(cmd)); // heredoc gövdesi ayrı segment: yorumlayıcı komutunun tüm segmentleri yazıcı sayılır, okuma beyaz listesi yok
+  for (const { s: seg, raw, pre, post } of segmentsEx(cmd)) {
     const mm = MODE_CMD.exec(fold(seg)); // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
     if (mm && mm[1]!.toLowerCase() !== "status") return `${WHY}; yalnız \`vlad mode status\` serbest`;
     const clean = seg.replace(/\d*>&\d+|&?\d*>>?\s*\/dev\/null/g, " "); // 2>&1, >/dev/null yazma değildir
-    const toks = clean.split(SEP_TOKEN).filter(Boolean);
     const foldedClean = fold(clean);
-    const tools = WRITE_TOOL.test(foldedClean) || (INTERP.test(foldedClean) && (INTERP_WRITE.test(foldedCmd) || (OPEN_WORD.test(foldedCmd) && OPEN_MODE.test(foldedCmd)) || INTERP_FLAG_I.test(foldedClean))); // F-vlad-350: yorumlayıcı yalnız yazma göstergesiyle. K1:ſed, baſh, inſtall, awK
+    // ters kural (K1/K2 tur 2): yorumlayıcı komutunda korunan yol yalnız dar okuma kalıplarında (READ_FORMS, awk/perl dosya işleneni) geçer; geri kalan her anma (argv, betik, -m, yazma) eskisi gibi reddedilir
+    const writeTool = WRITE_TOOL.test(foldedClean);
+    const interp = INTERP.test(foldedClean) && !READ_CMDS.test(foldedClean);
+    const tools = writeTool || interp || heredocInterp;
+    const rs = interp && !writeTool && !heredocInterp ? interpReadScan(clean, raw, foldedClean, foldedCmd) : null;
+    const scan = rs?.text ?? clean;
+    // yorumlayıcı programında kapanmamış `[` (`d['x']` → `d[`) dosya adı değil program parçasıdır: joker/geçersiz-regex "reddet" kuralı uygulanmaz
+    const progFrag = interp && !writeTool && !heredocInterp ? (t: string): boolean => { const i = t.indexOf("["); return i >= 0 && t.indexOf("]", i) < 0; } : (): boolean => false;
+    const toks = scan.split(SEP_TOKEN).filter((t) => Boolean(t) && !rs?.drop.has(t) && !progFrag(t)); // F-vlad-350: yorumlayıcı yalnız yazma göstergesiyle. K1:ſed, baſh, inſtall, awK
     const redirectTargets = [...clean.matchAll(/>[>|]?\s*([^\s;&|<>()]+)/g)].map((x) => x[1]!); // `>|` noclobber (F-vlad-412)
     for (const t of [...clean.split(/\s+/), ...rawToks]) if (globReachesSecret(t)) return `${WHY} (anahtar: joker gizli dizine açılabilir: ${t})`;
     const destroy = DESTROY.test(foldedClean), copyish = COPYISH.test(foldedClean);
-    const dests = copyish && !destroy && !COPY_ANYARG.test(foldedClean) ? copyDests(clean) : null; // F-vlad-350: kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır)
+    // kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır); hedeften emin olunamazsa (null) tüm argümanlar denetlenir
+    const copyNames = copyish && !destroy ? [...foldedClean.matchAll(COPY_CMD)].map((m) => m[1]!.toLowerCase()) : [];
+    const cinfo = copyNames.length === 1 ? copyInfo(raw, copyNames[0]!) : null;
+    const dests = cinfo ? cinfo.dests : null; // F-vlad-350: kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır)
     const kbUnder = (t: string) => kbDir !== null && norm(expand(t)).startsWith(norm(kbDir) + "/");
     // F-vlad-408/409: SEP_TOKEN virgülde böler; `{a,b}` süslü sözcükler boşlukla bölünmüş haliyle de denetlenir
-    for (const t of tools ? [...toks, ...clean.split(/\s+/).filter((x) => x.includes("{"))] : redirectTargets) {
+    for (const t of tools ? [...toks, ...scan.split(/\s+/).filter((x) => x.includes("{") && !rs?.drop.has(x)), ...redirectTargets] : redirectTargets) {
       let hit: string | null = null;
       for (const ctx of ctxs) { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
         hit = protectedPath(t, kbDir, ctx, true) ?? (kbUnder(t) ? "kb" : null) ?? (tools && (destroy || copyish) && (dests === null || dests.some((w) => w === t || w.includes(t))) ? dirProtected(t, kbDir, ctx, destroy) : null);
@@ -207,6 +337,9 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
         const nb = basename(t.replace(/\\/g, "/"));
         if (RELATIVE_PROTECTED_NAME.some((s) => globHits(nb, s))) return `${WHY} (cd çözülemedi: göreli ${t})`;
       }
+    }
+    if (tools && cinfo) { // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı uygulanmaz)
+      for (const cand of cinfo.synth) for (const ctx of ctxs) { const h = dirProtected(cand, kbDir, ctx, false, false); if (h) return `${WHY} (${h}: ${cand})`; }
     }
     const cd = cdOf(seg); // cd en sonda uygulanır: aynı segmentin yönlendirmeleri eski cwd'ye göre denetlendi
     if (cd) { // çözülemeyen hedef (`$VAR`, `-`, joker) → cwdUnknown: sonraki göreli settings/vlad.config adlı yazma reddedilir (fail-closed)
@@ -356,7 +489,7 @@ function globProtected(t: string, kbDir: string | null, ctx: GuardCtx): string |
  * `<vladHome>` ve `dist` zincirde olduğundan dahil); herhangi bir dizinde adı `.claude` olan hedef de.
  * kopyalama: hedef bu dizinlerden birinin (+ `<vladHome>`, `<vladHome>/dist`) tam eşi (`cp x ~/.claude/`, `cp -t ~/.claude`, `cp -r hooks $VH/di?t`); ata dizine kopyalama serbest (dosya adı korunan olamaz).
  */
-function dirProtected(t: string, kbDir: string | null, ctx: GuardCtx, destroy: boolean): string | null {
+function dirProtected(t: string, kbDir: string | null, ctx: GuardCtx, destroy: boolean, anyClaude = true): string | null {
   const forms = pathForms(expand(t), ctx);
   if (forms === null) return null; // sınır aşımı protectedPath'te zaten reddedildi
   const home = segsOf(homedir());
@@ -368,7 +501,7 @@ function dirProtected(t: string, kbDir: string | null, ctx: GuardCtx, destroy: b
   const eq = (gs: string[], target: string[]): boolean => gs.length === target.length && target.every((s, i) => segMatches(gs[i]!, s));
   const anc = (gs: string[], target: string[]): boolean => gs.length <= target.length && gs.every((g, i) => segMatches(g, target[i]!));
   for (const gs of forms) {
-    if (gs.length > 0 && segMatches(gs[gs.length - 1]!, ".claude")) return "settings"; // herhangi bir dizindeki `.claude` (settings kuralıyla aynı kapsam)
+    if (anyClaude && gs.length > 0 && segMatches(gs[gs.length - 1]!, ".claude")) return "settings"; // herhangi bir dizindeki `.claude` (settings kuralıyla aynı kapsam)
     for (const [d, kind] of dirs) if (destroy ? anc(gs, d) : eq(gs, d)) return kind;
   }
   return null;
