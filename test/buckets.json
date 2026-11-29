@@ -101,6 +101,7 @@
     "test/acceptance/cloud-kb-commit.test.ts",
     "test/acceptance/cloud-launch.test.ts",
     "test/acceptance/cloud-verify3.test.ts",
+    "test/acceptance/mode-guard-readonly-verify.test.ts",
     "test/acceptance/model-roles-verify.test.ts",
     "test/acceptance/restructure-golden.test.ts",
     "test/acceptance/restructure-manifest.test.ts",
