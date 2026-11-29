@@ -677,6 +677,10 @@ pub fn status_stale_summaries_with(ctx: &Ctx, tasks: &[Task]) -> Result<Value, D
             .and_then(|r| as_of(r.split('\n').next().unwrap_or_default()));
         let mut newer = 0usize;
         let mut cutoff = None;
+        if asof.is_none() {
+            // TS projectStatusRead listDecisions'ı damgadan bağımsız okur; okuma hatası burada da yüzeye çıkar (F-vlad-420)
+            decision_dates(kb, slug)?;
+        }
         if let Some(a) = asof {
             let c =
                 parse_iso_ms(a).ok_or_else(|| Defer::Time(format!("{slug} özet zamanı: {a}")))?;
