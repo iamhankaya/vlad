@@ -347,6 +347,33 @@ describe("güvenlik kararları (değişiklik turu)", () => {
     w(join(vladHome, "dist", "hooks", "push-guard-hook.js"), "// stub");
     expect(await st()).toBe("ok");
   });
+  describe("T20261129-09: Rust dist/hooks/push-guard ikilisi varsa kanca onu yazar, yoksa TS yedeği", () => {
+    const cmds = () => jr(settings()).hooks.PreToolUse.flatMap((e: any) => e.hooks).map((x: any) => x.command as string);
+    const bin = () => join(vladHome, "dist", "hooks", process.platform === "win32" ? "push-guard.exe" : "push-guard");
+    it("ikili yoksa node TS kancası yazılır", async () => {
+      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      expect(cmds().filter((c) => /push-guard-hook\.js"$/.test(c.replace(/\\/g, "/")))).toHaveLength(1);
+    });
+    it("ikili varsa node'suz ikili yolu yazılır; TS kancası ve çift kayıt yok; check ok", async () => {
+      w(bin(), "// stub");
+      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      const c = cmds().map((x) => x.replace(/\\/g, "/"));
+      expect(c.filter((x) => x === `"${join(vladHome, "dist", "hooks", process.platform === "win32" ? "push-guard.exe" : "push-guard").replace(/\\/g, "/")}"`)).toHaveLength(1);
+      expect(c.some((x) => x.includes("push-guard-hook.js"))).toBe(false);
+      const st = (await runCheck(ctx(), { only: ["permissions"] })).parts[0]!.items!.find((i: any) => i.id === "permissions:push-guard")!.status;
+      expect(st).toBe("ok");
+    });
+    it("eski TS kaydı varken ikili belirince TS girdisi ikiliyle değişir; uninstall ikisini de siler", async () => {
+      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      w(bin(), "// stub");
+      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      expect(cmds().filter((x) => x.includes("push-guard"))).toHaveLength(1);
+      expect(cmds().some((x) => x.includes("push-guard-hook.js"))).toBe(false);
+      await runUninstall(ctx(), "hooks");
+      expect((jr(settings()).hooks?.PreToolUse ?? []).flatMap((e: any) => e.hooks).some((x: any) => /push-guard/.test(x.command))).toBe(false);
+    });
+  });
   describe("F-vlad-287: push-guard hook'u mod korumasını da kapsar (matcher Bash + dosya yazma araçları)", () => {
     const guardEntries = () => jr(settings()).hooks.PreToolUse.filter((e: any) => e.hooks.some((x: any) => x.command.includes("push-guard-hook.js")));
     const tools = (e: any) => String(e.matcher).split("|");
