@@ -75,3 +75,20 @@ deny	var-fold	ſed -i s/a/b/ ~/.claude/settings.json
 deny	var-fold	python3 -c "import os; os.system('inſtall x $KB/mode.json')"
 deny	var-wrap	bash -c "python3 -c \"open('$KB/mode.json','w')\""
 deny	var-wrap	env FOO=1 node -e "require('fs').writeFileSync('$KB/mode.json','x')"
+# ---- review bulguları: göstergesiz yazma biçimleri (literal korunan yol + yorumlayıcı) ve hedef işlenen kaçışları ----
+deny	rv-indicator	awk -v f=$KB/mode.json 'BEGIN{print "{}" > f}'
+deny	rv-indicator	perl -e '$f="$KB/mode.json";open(F,">",$f);print F "{}"'
+deny	rv-indicator	perl -e 'sysopen(F,"$KB/mode.json",O_WRONLY|O_CREAT);print F 1'
+deny	rv-indicator	ruby -e 'File.new("$KB/mode.json","w").puts "{}"'
+deny	rv-indicator	ruby -e 'File.open("$KB/mode.json",File::WRONLY|File::TRUNC){|f|f.puts "{}"}'
+deny	rv-indicator	python3 -c "import logging;logging.basicConfig(filename='$KB/mode.json');logging.error('{}')"
+deny	rv-indicator	python3 -c "import zipfile;zipfile.ZipFile('$KB/mode.json','w').close()"
+deny	rv-indicator	node -e "fs=require('fs');fs.closeSync(fs.openSync('$KB/mode.json',fs.constants.O_WRONLY|fs.constants.O_TRUNC))"
+deny	rv-indicator	python3 -c "import os;os.utime('$KB/mode.json')"
+deny	rv-dest	rsync -a src/ ~/.claude/ --exclude x
+deny	rv-dest	rsync -a src/ ~/.claude # yedek
+deny	rv-dest	cp -r a ~/.claude 2>$SC/err
+deny	rv-dest	cp -r a ~/.claude >$SC/log
+deny	rv-dest	cp -r a ~/.claude -S .bak
+allow	rv-dest	rsync -a $KB/ $SC/bench/h/kb/ --exclude x
+allow	rv-dest	cp -r $SC/a $SC/bench/h/ 2>$SC/err

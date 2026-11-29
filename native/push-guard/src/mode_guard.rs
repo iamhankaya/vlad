@@ -294,6 +294,8 @@ impl<'a> Guard<'a> {
         static INTERP: OnceLock<Regex> = OnceLock::new();
         static INTERP_WRITE: OnceLock<Regex> = OnceLock::new();
         static INTERP_FLAG_I: OnceLock<Regex> = OnceLock::new();
+        static OPEN_WORD: OnceLock<Regex> = OnceLock::new();
+        static OPEN_MODE: OnceLock<Regex> = OnceLock::new();
         static STD_WRITE: OnceLock<Regex> = OnceLock::new();
         static COPY_ANYARG: OnceLock<Regex> = OnceLock::new();
         let shell_c = re(
@@ -345,9 +347,11 @@ impl<'a> Guard<'a> {
                 || (re(&INTERP, r"(?:^|⟨s⟩)(?i-u:perl|python3?|node|ruby|awk)(?:⟨s⟩|$)").is_match(&folded_clean)
                     && (re(
                         &INTERP_WRITE,
-                        r#"write|append|truncat|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utimes|touch|mkfifo|savefig|to_csv|to_json|to_file|tofile|pickle|⟨b⟩dump⟨b⟩|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|⟨b⟩chr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|⟨b⟩function⟨s⟩*\(|⟨b⟩import⟨s⟩*\(|\[[^\]]*["'`][^\]]*\+|\.(?:rm|cp)[a-z0-9_]*\(|⟨b⟩os\.(?:replace|open|fdopen)|⟨b⟩open[a-z0-9_]*⟨b⟩(?s:.)*(?:,|⟨b⟩mode⟨s⟩*=|⟨b⟩flag⟨s⟩*:)⟨s⟩*\\?["'][rwax]?[+wax][bt]*\\?["']|--in-place|inplace"#,
+                        r#"write|append|trunc|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utime|touch|mkfifo|savefig|to_csv|to_json|to_file|tofile|pickle|⟨b⟩dump⟨b⟩|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|⟨b⟩chr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|⟨b⟩function⟨s⟩*\(|⟨b⟩import⟨s⟩*\(|\[[^\]"'`]*["'`][^\]]{0,200}\+|\.(?:rm|cp)[a-z0-9_]*\(|⟨b⟩os\.(?:replace|open|fdopen)|sysopen|o_(?:wr|rd|creat|append)|wronly|file\.new|file::|logging|sqlite|shelve|dbm|⟨b⟩print[a-z0-9_]*[^;]{0,200}>|["']\+?>|--in-place|inplace"#,
                     )
                     .is_match(&interp_cmd)
+                        || (re(&OPEN_WORD, r"⟨b⟩(?:open[a-z0-9_]*|zipfile|tarfile|gzip|bz2|lzma)⟨b⟩").is_match(&interp_cmd)
+                            && re(&OPEN_MODE, r#"(?:,|⟨b⟩mode⟨s⟩*=|⟨b⟩flag⟨s⟩*:)⟨s⟩*\\?["'][rwax]?[+wax][bt]*\\?["']"#).is_match(&interp_cmd))
                         || re(&INTERP_FLAG_I, r"(?:^|⟨s⟩)-[A-Za-z]*i").is_match(&folded_clean)));
             let redirect_targets: Vec<&str> = re(&REDIR, r"(?:>[>|]?)⟨s⟩*([^⟨WS⟩;&|<>()]+)").captures_iter(&clean).map(|c| c.get(1).unwrap().as_str()).collect();
             let ws_toks: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(&clean).collect();
@@ -646,15 +650,28 @@ fn copy_dests(words: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut last: Option<&str> = None;
     let mut i = 0usize;
+    const VALUE_OPTS: [&str; 14] = ["-S", "-e", "--suffix", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh", "--backup-dir", "--chmod", "--chown", "--rsync-path", "--files-from"];
+    static REDIR_WORD: OnceLock<Regex> = OnceLock::new();
+    static REDIR_ONLY: OnceLock<Regex> = OnceLock::new();
+    let (redir, redir_only) = (re(&REDIR_WORD, r"^[0-9]*[<>]"), re(&REDIR_ONLY, r"^[0-9]*[<>]+$"));
     while i < w.len() {
         let x = w[i];
-        if eq.is_match(x) {
+        if x.starts_with('#') {
+            break; // yorum
+        }
+        if redir.is_match(x) {
+            if redir_only.is_match(x) {
+                i += 1; // `> log`: sonraki sözcük yönlendirme hedefi
+            }
+        } else if eq.is_match(x) {
             out.push(x[x.find('=').unwrap() + 1..].to_string());
         } else if x == "--target-directory" || short.is_match(x) {
             if let Some(n) = w.get(i + 1) {
                 out.push((*n).to_string());
                 i += 1;
             }
+        } else if VALUE_OPTS.contains(&x) {
+            i += 1; // ayrı değer: işlenen değil
         } else if !x.starts_with('-') {
             last = Some(x);
         }
