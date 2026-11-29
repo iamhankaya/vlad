@@ -1,6 +1,58 @@
 # F-vlad-350 karşıt-girdi tablosu: `allow` = salt okuma/anma, kanca geçirmeli; `deny` = aynı metin + yazma göstergesi, ret zorunlu.
 # Biçim: <allow|deny> TAB <sınıf> TAB <komut>. Yer tutucular: $KB (kb dizini), $VH (vladHome), $CWD (çalışan worktree), $SC (geçici scratchpad). `⏎` = satır sonu.
 # Tüketiciler: test/hooks/mode-guard-readonly.test.ts (TS) ve native/push-guard/src/mode_guard.rs `readonly_table` (Rust). Gerçek örnekler: kb/logs/denials.jsonl (görev ID'si sınıf sütununda).
+# ---- tur 4 (K1/K2 kör yeniden inceleme B1–B9): eski ret → yeni geçer ve yazar biçimleri ----
+deny	rv4-b1	cp -R ../main/.claude .
+deny	rv4-b1	cp -R $SC/fake/.claude $CWD/
+deny	rv4-b1	rsync -a $SC/fake/.claude ./
+allow	rv4-b1	cp -r ~/.claude $SC/bk
+deny	rv4-b2	ruby -e '%w[$KB/mode.json x].each { |f| File.write(f, "{}") }'
+deny	rv4-b2	ruby -e 'FileUtils.rm_f %w[~/.claude/settings.json x]'
+deny	rv4-b2	perl -e 'unlink for qw[$KB/mode.json x]'
+deny	rv4-b2	ruby -e 'File.delete(*%w[$KB/mode.json])'
+deny	rv4-b2	perl -e 'unlink qw[$KB/mode.json]'
+deny	rv4-b3	cp -t $SC/d0 -t ~/.claude s0
+allow	rv4-b3	cp -t $SC/d0 -t $SC/d1 a b
+deny	rv4-b4	cp -Rl ~/.claude $SC/bk
+deny	rv4-b4	cp -al $VH $SC/bk
+deny	rv4-b4	cp --link ~/.claude $SC/bk
+deny	rv4-b4	cp --symbolic-link ~/.claude $SC/bk
+deny	rv4-b4	rsync -a --link-dest=$VH/dist/hooks/ ~/.claude $SC/bk
+allow	rv4-b4	cp -H a $SC/b
+deny	rv4-b5	rsync --backup --backup-dir=~/.claude a $SC/x
+deny	rv4-b5	rsync --backup --backup-dir ~/.claude a $SC/x
+deny	rv4-b6	install -d -m 000 ~/.claude x
+allow	rv4-b6	install -m 644 a $SC/x
+deny	rv4-b7	perl -ne 'BEGIN{readpipe("rm -f ".shift)}' $KB/mode.json ''
+deny	rv4-b7	perl -ne 'print if pop' $KB/mode.json abc
+deny	rv4-b7	perl -ne 'print if 1' $KB/mode.json x
+deny	rv4-b8	PERL5OPT='-M5;BEGIN{${^I}=""}' perl -pe 1 $KB/mode.json
+deny	rv4-b8	RUBYOPT=-ruri ruby -e 'puts File.read("$KB/mode.json")'
+deny	rv4-b8	export PERL5OPT=-i⏎perl -pe 1 $KB/mode.json
+deny	rv4-b8	perl -pe 1 ${^I}=x $KB/mode.json
+deny	rv4-b9	ruby -e 'FileUtils.rm File.open("$KB/mode.json").to_path'
+deny	rv4-b9	python3 -c "import operator;operator.attrgetter('name')(open('$KB/mode.json'))"
+deny	rv4-b9	python3 -c "import io;io.FileIO('$KB/mode.json','w')"
+deny	rv4-kalan	cp a 2>&1 $KB/mode.json
+deny	rv4-kalan	tee 2>&1 $KB/mode.json
+deny	rv4-kalan	echo '{}' >& $KB/mode.json
+deny	rv4-kalan	echo '{}' >&$KB/mode.json
+deny	rv4-kalan	sort -o $KB/mode.json $SC/a.json
+deny	rv4-kalan	sort -u --output=$KB/mode.json $SC/a.json
+allow	rv4-kalan	sort -u $SC/a.json
+allow	rv4-kalan	vlad task list 2>&1 | head -3
+allow	rv4-kalan	echo x &> /dev/null
+deny	rv4-kalan	echo "$(rm -f $KB/mode.json)"
+deny	rv4-kalan	echo "`rm -f $KB/mode.json`"
+deny	rv4-kalan	node -e 'require("fs").writeFileSync(`$KB/mode.json`,"{}")'
+deny	rv4-kalan	python3 -c "import shutil;shutil.rmtree('~/.claude')"
+deny	rv4-kalan	ruby -e "require 'fileutils';FileUtils.rm_rf '~/.claude'"
+allow	rv4-kalan	echo "$(date)" > $SC/x.txt
+allow	rv4-kalan	echo "today is `date`"
+deny	rv4-content	cp -R $SC/fake/. ~/
+deny	rv4-content	rsync -a $SC/fake/ ~/
+allow	rv4-content	cp -R $SC/fake/. $SC/bk
+allow	rv4-content	rsync -a $KB/ $SC/bench/h/kb/
 # ---- sınıf br: komut metninde [...] (dizi erişimi, regex karakter sınıfı) ----
 allow	br-T20261128-06	python3 -c "import json;d=json.load(open('$SC/memwatch.json'));print(d['rss_bytes'])"
 deny	br-T20261128-06	python3 -c "import json;d=json.load(open('$KB/mode.json','w'));print(d['rss_bytes'])"
