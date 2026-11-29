@@ -15,7 +15,13 @@ export type BlockCtx = {
   gateEnv?: Record<string, string>;
   /** Worker runs on a machine that is not the brain (multi-machine); local non-plan prompts only. */
   remote?: boolean;
+  /** Worker runs on a darwin machine (16 GB Mac; D-vlad-055): adds the memory line; local non-plan prompts only. */
+  macMemory?: boolean;
 };
+
+/** Mac memory guard (T20261129-09 E6): heavy builds/tests must not exhaust the 16 GB machine. */
+const macMemoryBlock = (): string =>
+  "Mac bellek sınırı (16 GB): ağır derlemede `CARGO_BUILD_JOBS=2`, vitest'te `--maxWorkers=4`; aynı anda tek ağır derleme/test koştur.";
 
 /**
  * Double-quoted shell value: escape `"`, backtick, backslash and every `$` that is not a supported `$VAR`/`${VAR}`
@@ -113,5 +119,6 @@ export function standardBlocks(ctx: BlockCtx): string[] {
   const related = mode === "local" && ctx.relatedFindings?.length ? [relatedFindingsBlock(ctx.relatedFindings)] : [];
   const gateEnv = mode === "local" && ctx.gateEnv && Object.keys(ctx.gateEnv).length ? [gateEnvBlock(ctx.gateEnv)] : [];
   const remote = mode === "local" && ctx.remote ? [remoteBlock()] : [];
-  return [authority, ...(parent ? [pipelineBlock(parent, mode)] : []), ...remote, ...repoSkills, ...gateEnv, ...related, realSource(mode)];
+  const mem = mode === "local" && ctx.macMemory ? [macMemoryBlock()] : [];
+  return [authority, ...(parent ? [pipelineBlock(parent, mode)] : []), ...remote, ...mem, ...repoSkills, ...gateEnv, ...related, realSource(mode)];
 }
