@@ -106,6 +106,23 @@ allow	rv2-legit	rsync -rt ~/.claude/ $SC/bk/
 allow	rv2-legit	cp -r a ~/.claude ٢>x
 deny	rv2-copy	cp -r a --target-directory= ~/.claude
 deny	rv2-copy	cp -r a ~/.claude --target-directory=
+deny	rv3-redef	python3 -c "o=open;m='w';open=lambda p:print('X',file=o(p,m));open('$KB/mode.json')"
+deny	rv3-redef	python3 -c "import io;m='w';io.open=lambda p:print('X',file=open(p,m));io.open('$KB/mode.json')"
+deny	rv3-redef	node -e "const fs=require('fs');const F='w';fs.readFileSync=p=>fs.closeSync(fs.openSync(p,F));fs.readFileSync('$KB/mode.json')"
+deny	rv3-redef	node -e "const fs=require('fs'),F='w',$readFileSync=p=>fs.closeSync(fs.openSync(p,F));$readFileSync('$KB/mode.json')"
+deny	rv3-redef	node -e "fs.existsSync=x; fs.existsSync('~/.claude/settings.json')"
+deny	rv3-redef	python3 -c "m='w';éopen=lambda p:print('X',file=open(p,m));éopen('$KB/mode.json')"
+deny	rv3-redef	timeout 5 python3 -c "o=open;m='w';open=lambda p:print('X',file=o(p,m));open('$KB/mode.json')"
+deny	rv3-derive	python3 -c "p=open('$KB/mode.json').name;m='w';print('x',file=open(p,m))"
+deny	rv3-derive	python3 -c "p=open('$KB/mode.json').name;from pathlib import Path;Path(p).open('w')"
+deny	rv3-derive	ruby -e "f=File.open('$KB/mode.json');File.delete(f.path)"
+deny	rv3-derive	perl -ne 'BEGIN{readpipe("rm -f ".shift)}' $KB/mode.json
+deny	rv3-quote	python3 -c "x=\"\";open('$KB/mode.json','w').write('x')"
+deny	rv3-quote	ruby -e "x=\"\";File.write('$KB/mode.json','x')"
+deny	rv3-name	pypy3 -c "open('$KB/mode.json','w')"
+allow	rv3-legit	python3 -c "import json;print(json.load(open('$KB/mode.json'))['mode'])"
+allow	rv3-legit	node -e "console.log(require('fs').readFileSync('$KB/mode.json','utf8'))"
+allow	rv3-legit	echo "a\"b" > $SC/x
 deny	rv2-awk	awk 'BEGIN{"date" | getline d; print d}' $KB/mode.json
 deny	rv2-awk	awk 'BEGIN{print "{}" | "tee $KB/mode.json"}'
 deny	rv2-awk	awk 'BEGIN{print "{}" |"tee $KB/mode.json"}'

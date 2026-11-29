@@ -84,7 +84,7 @@ const WRITE_TOOL = /(?:^|\s)(?:\S*\/)?(?:tee|cp|mv|rm|truncate|dd|ln|install|tar
  * redirectTargets ile denetlenir; `-i` bayrağı yalnız kendi segmentinde. Kapsam: yazma API'leri, `open(…,'w'|'a'|'x'|'+')`, `-i`/`--in-place`/`inplace`, süreç/kabuk başlatma ve
  * dinamik kaçırma (getattr, `['wri'+'te']`, atob, \xNN). En iyi çaba: ad parçalama ya da dosyadan okunan program metni kaçar (yukarıdaki shortcut).
  */
-const INTERP = /(?:^|\s)(?:\S*\/)?(perl\d*|python[0-9.]*|node(?:js)?|ruby|[gmn]?awk|bun|deno|php|tsx|lua(?:jit)?)(?=\s|$)/i;
+const INTERP = /(?:^|\s)(?:\S*\/)?(perl\d*|python[0-9.]*|pypy[0-9.]*|node(?:js)?|ruby|[gmn]?awk|bun|deno|php|tsx|lua(?:jit)?)(?=\s|$)/i;
 /** Yorumlayıcı sözcüğü argüman olarak geçen salt okuma komutları (`grep node f`): yorumlayıcı sayılmaz. */
 const READ_CMDS = /^(?:\S*\/)?(?:grep|egrep|fgrep|cat|head|tail|wc|ls|less|more|stat)(?=\s|$)/i;
 /** Heredoc (`<<EOF`, `<<-'EOF'`; `<<<` değil): gövde satırları ayrı segment olur, yorumlayıcı sözcüğü başka segmentte kalır. */
@@ -102,17 +102,21 @@ const SHELLISH = /[`|]|qx|%x|\bgetline\b/i;
 /** Korunan yolun bulunduğu segmentte yorumlayıcı yalnız şu okuma kalıplarında yolu anabilir (yol dizesi tam ve tek başına: birleştirme/değişken yok). */
 const PATHW = String.raw`[^\s'"\x60,()|<>;&]+`;
 const Q = String.raw`["']`;
+/** Okuma kalıbı bir ada/özelliğin sonu olamaz (`x.open(`, `$readFileSync(`, `éopen(`): yeniden tanımlı/sarmalı çağrı okuma sayılmaz. */
+const LB = String.raw`(?<![\w.$\u0080-￿])`;
+/** Okuma kalıpları silindikten sonra artakalan programda: kalan `open`/okuma çağrısı, yolu türeten (`.name`, `shift`, `readpipe`) ya da silen (`delete`) ifade → okuma beyaz listesi geçersiz. */
+const READ_RESIDUE = /open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|\bpath\s*\(|read_(?:text|bytes)|\.name\b|\.path\b|\.fileno|\bshift\b|readpipe|\bdelete\b|\barg[vc0]|\$0/i;
 const READ_FORMS: RegExp[] = [
   // python: open(P[, 'r'|'rb'|'rt'][, encoding='x']) ; Path(P).read_text()/read_bytes()
-  new RegExp(String.raw`\bopen\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?(?:,\s*encoding\s*=\s*${Q}[\w-]+${Q}\s*)?\)`, "gi"),
-  new RegExp(String.raw`\bPath\(\s*${Q}${PATHW}${Q}\s*\)\.read_(?:text|bytes)\(\s*\)`, "gi"),
+  new RegExp(String.raw`${LB}open\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?(?:,\s*encoding\s*=\s*${Q}[\w-]+${Q}\s*)?\)`, "gi"),
+  new RegExp(String.raw`${LB}Path\(\s*${Q}${PATHW}${Q}\s*\)\.read_(?:text|bytes)\(\s*\)`, "gi"),
   // node: readFileSync/existsSync/statSync/readdirSync(P[, 'enc'|{encoding:'enc'}])
-  new RegExp(String.raw`\b(?:readFileSync|existsSync|statSync|readdirSync)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*(?:${Q}[\w-]+${Q}|\{\s*encoding\s*:\s*${Q}[\w-]+${Q}\s*\})\s*)?\)`, "gi"),
+  new RegExp(String.raw`${LB}(?:fs\.|require\(["']fs["']\)\.)?(?:readFileSync|existsSync|statSync|readdirSync)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*(?:${Q}[\w-]+${Q}|\{\s*encoding\s*:\s*${Q}[\w-]+${Q}\s*\})\s*)?\)`, "gi"),
   // ruby: File.read/readlines/foreach/exist?(P) ; File.open(P[, 'r']) ; open(P)
-  new RegExp(String.raw`\bFile\.(?:read|readlines|foreach|exist\?|open)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?\)`, "gi"),
+  new RegExp(String.raw`${LB}File\.(?:read|readlines|foreach|exist\?|open)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?\)`, "gi"),
   // perl: open(F,'<',P) ; open(F,'<P') ; open(F,P) / open F, P; (kipsiz iki bağımsız değişken: okuma)
-  new RegExp(String.raw`\bopen\s*\(\s*\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*\)`, "gi"),
-  new RegExp(String.raw`\bopen\s+\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*;`, "gi"),
+  new RegExp(String.raw`${LB}open\s*\(\s*\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*\)`, "gi"),
+  new RegExp(String.raw`${LB}open\s+\w+\s*,\s*(?:${Q}<${Q}\s*,\s*)?${Q}<?${PATHW}${Q}\s*;`, "gi"),
 ];
 interface Word { w: string; q: boolean }
 /** Segmenti kabuk gibi sözcüklere böler: tırnaklar kalkar (`q`: sözcükte tırnak vardı); tırnaksız `<`/`>` yönlendirmeleri ve hedef sözcükleri atılır. */
@@ -122,7 +126,11 @@ function shWords(raw: string): Word[] {
   const c = raw.replace(/\\\r?\n/g, "");
   for (let i = 0; i < c.length; i++) {
     const ch = c[i]!;
-    if (quote) { if (ch === quote) quote = null; else cur += ch; continue; }
+    if (quote) {
+      if (quote === '"' && ch === "\\" && i + 1 < c.length && '"\\$`'.includes(c[i + 1]!)) { cur += c[++i]!; continue; }
+      if (ch === quote) quote = null; else cur += ch;
+      continue;
+    }
     if (ch === '"' || ch === "'") { quote = ch; has = true; q = true; continue; }
     if (ch === "\\") { cur += c[++i] ?? ""; has = true; continue; }
     if (/\s/.test(ch)) { flush(); continue; }
@@ -177,7 +185,11 @@ function interpReadScan(clean: string, raw: string, foldedClean: string, foldedC
   if (kind !== "other" && SHELLISH.test(foldedClean)) return null;
   let text = clean;
   for (const r of READ_FORMS) text = text.replace(r, " ");
-  return { text, drop: operandReads(raw, kind) ?? new Set() };
+  const drop = operandReads(raw, kind) ?? new Set<string>();
+  let residue = text;
+  for (const d of drop) residue = residue.split(d).join(" "); // işlenen yolları artık denetimine girmez
+  if (READ_RESIDUE.test(fold(residue))) return null; // artakalan program yolu başka çağrıya taşıyabilir
+  return { text, drop };
 }
 /** Ayrı değer alan uzun seçenekler (`--suffix .bak`, `--exclude x`): değer işlenen sayılmaz. */
 const VALUE_LONG = new Set(["--suffix", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh", "--backup-dir", "--chmod", "--chown", "--rsync-path", "--files-from"]);
@@ -241,7 +253,11 @@ function segmentsEx(cmd: string): { s: string; raw: string; pre: string; post: s
   const c = cmd.replace(/\\\r?\n/g, "");
   for (let i = 0; i < c.length; i++) {
     const ch = c[i]!;
-    if (q) { if (ch === q) q = null; else cur += ch; continue; }
+    if (q) {
+      if (q === '"' && ch === "\\" && i + 1 < c.length && '"\\$`'.includes(c[i + 1]!)) { cur += c[++i]!; continue; } // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
+      if (ch === q) q = null; else cur += ch;
+      continue;
+    }
     if (ch === '"' || ch === "'") { q = ch; continue; }
     if (ch === "\\") { cur += c[++i] ?? ""; continue; }
     if (ch === "|" && c[i - 1] === ">") { cur += ch; continue; } // F-vlad-412: `>|` noclobber yönlendirmesi bölünmez

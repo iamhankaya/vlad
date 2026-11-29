@@ -655,7 +655,7 @@ pub fn check_worker_mode(tool: &str, input: &ToolInput, kb: Option<&str>, vlad_h
 }
 
 /// mode-guard.ts `INTERP`: yorumlayıcı adı (komut sözcüğünün taban adı, sürüm soneki, ek yorumlayıcılar); grup 1 = ad. TS ileri bakışı `(?=\s|$)` burada tüketilir (yalnız `is_match`/ilk eşleşme kullanılır).
-const INTERP_SRC: &str = r"(?:^|⟨s⟩)(?:⟨S⟩*/)?((?i-u:perl)[0-9]*|(?i-u:python)[0-9.]*|(?i-u:node)(?:(?i-u:js))?|(?i-u:ruby)|[gmnGMN]?(?i-u:awk)|(?i-u:bun|deno|php|tsx)|(?i-u:lua)(?:(?i-u:jit))?)(?:⟨s⟩|$)";
+const INTERP_SRC: &str = r"(?:^|⟨s⟩)(?:⟨S⟩*/)?((?i-u:perl)[0-9]*|(?i-u:python)[0-9.]*|(?i-u:pypy)[0-9.]*|(?i-u:node)(?:(?i-u:js))?|(?i-u:ruby)|[gmnGMN]?(?i-u:awk)|(?i-u:bun|deno|php|tsx)|(?i-u:lua)(?:(?i-u:jit))?)(?:⟨s⟩|$)";
 
 fn interp_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -708,6 +708,11 @@ fn sh_words(raw: &str) -> Vec<(String, bool)> {
     while i < ch.len() {
         let x = ch[i];
         if let Some(qc) = quote {
+            if qc == '"' && x == '\\' && matches!(ch.get(i + 1), Some('"' | '\\' | '$' | '`')) {
+                st.cur.push(ch[i + 1]); // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
+                i += 2;
+                continue;
+            }
             if x == qc {
                 quote = None;
             } else {
@@ -846,13 +851,15 @@ fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str
     let forms = READ_FORMS.get_or_init(|| {
         let p = r#"[^⟨WS⟩'"\x60,()|<>;&]+"#;
         let q = r#"["']"#;
+        // TS `LB` = `(?<![\w.$\u0080-￿])` (ardına bakma yok): önek karakteri 1. grupta yakalanır ve silinirken geri yazılır
+        let lb = r"(^|[^A-Za-z0-9_.$\x{80}-\x{10FFFF}])";
         [
-            format!(r"⟨b⟩open\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?(?:,⟨s⟩*encoding⟨s⟩*=⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*)?\)"),
-            format!(r"⟨b⟩path\(⟨s⟩*{q}{p}{q}⟨s⟩*\)\.read_(?:text|bytes)\(⟨s⟩*\)"),
-            format!(r"⟨b⟩(?:readfilesync|existssync|statsync|readdirsync)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"),
-            format!(r"⟨b⟩file\.(?:read|readlines|foreach|exist\?|open)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?\)"),
-            format!(r"⟨b⟩open⟨s⟩*\(⟨s⟩*[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*\)"),
-            format!(r"⟨b⟩open⟨s⟩+[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*;"),
+            format!(r"{lb}open\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?(?:,⟨s⟩*encoding⟨s⟩*=⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*)?\)"),
+            format!(r"{lb}path\(⟨s⟩*{q}{p}{q}⟨s⟩*\)\.read_(?:text|bytes)\(⟨s⟩*\)"),
+            format!(r#"{lb}(?:fs\.|require\(["']fs["']\)\.)?(?:readfilesync|existssync|statsync|readdirsync)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"#),
+            format!(r"{lb}file\.(?:read|readlines|foreach|exist\?|open)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?\)"),
+            format!(r"{lb}open⟨s⟩*\(⟨s⟩*[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*\)"),
+            format!(r"{lb}open⟨s⟩+[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*;"),
         ]
         .iter()
         .map(|s| Regex::new(&js_re(s)).expect("statik regex"))
@@ -863,15 +870,27 @@ fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str
         let lc = text.to_ascii_lowercase();
         let mut out = String::with_capacity(text.len());
         let mut last = 0usize;
-        for m in r.find_iter(&lc) {
+        for c in r.captures_iter(&lc) {
+            let (m, g) = (c.get(0).unwrap(), c.get(1).unwrap());
             out.push_str(&text[last..m.start()]);
+            out.push_str(&text[g.range()]); // önek karakteri kalır
             out.push(' ');
             last = m.end();
         }
         out.push_str(&text[last..]);
         text = out;
     }
-    Some((text, operand_reads(raw, kind).unwrap_or_default()))
+    // artakalan program yolu başka çağrıya taşıyabilir (mode-guard.ts READ_RESIDUE)
+    static RESIDUE: OnceLock<Regex> = OnceLock::new();
+    let drop = operand_reads(raw, kind).unwrap_or_default();
+    let mut residue = text.clone();
+    for d in &drop {
+        residue = residue.replace(d.as_str(), " "); // işlenen yolları artık denetimine girmez
+    }
+    if re(&RESIDUE, r"open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|⟨b⟩path⟨s⟩*\(|read_(?:text|bytes)|\.name⟨b⟩|\.path⟨b⟩|\.fileno|⟨b⟩shift⟨b⟩|readpipe|⟨b⟩delete⟨b⟩|⟨b⟩arg[vc0]|\$0").is_match(&fold(&residue).to_ascii_lowercase()) {
+        return None;
+    }
+    Some((text, drop))
 }
 
 /// Ayrı değer alan uzun seçenekler (`--suffix .bak`, `--exclude x`): değer işlenen sayılmaz.
@@ -1026,6 +1045,13 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
         let p = prev;
         prev = Some(ch);
         if let Some(qc) = q {
+            if qc == '"' && ch == '\\' && matches!(chars.get(idx), Some('"' | '\\' | '$' | '`')) {
+                let n = chars[idx];
+                idx += 1;
+                cur.push(n); // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
+                prev = Some(n);
+                continue;
+            }
             if ch == qc {
                 q = None;
             } else {
