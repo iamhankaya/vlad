@@ -73,13 +73,7 @@ function expectParity(argv: string[], env: Record<string, string>, label = ""): 
  * "beklenen kırmızı" sayılır. Başka nedenle patlarsa (ön koşul, ortam) hata yutulur → it.fails "beklenmedik geçti" der → test kırmızı.
  */
 function bug(name: string, fn: () => void): void {
-  it.fails(name, () => {
-    try { fn(); } catch (e) {
-      const msg = (e as Error).message;
-      if (/^F-vlad-42[01][^:]* (stdout|çıkış kodu)/.test(msg)) throw e;
-      console.error(`yanlış nedenle kırmızı (${name}): ${msg}`);
-    }
-  });
+  it(name, fn); // düzeltildi (T20261129-02): artık düz test; her hata kırmızı (eski it.fails süzgeci yanlış nedeni yutuyordu → sahte yeşil)
 }
 const STATUS = ["status", "--json", "--no-mark"];
 const ALL = [["task", "list", "--json"], ["task", "idle", "--json", "--minutes", "0"], STATUS];

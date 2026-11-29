@@ -99,7 +99,11 @@ fn os_to_string(v: &std::ffi::OsStr, what: &str) -> Result<String, Defer> {
 
 pub fn vlad_home(env: &Env) -> Result<PathBuf, Defer> {
     if let Some(h) = &env.vlad_home {
-        return Ok(PathBuf::from(os_to_string(h, "VLAD_HOME")?));
+        // TS path.resolve sözcüksel: `<link>/../H` fiziksel değil sözcüksel çözülür (F-vlad-421)
+        return Ok(js_resolve(
+            Path::new("."),
+            Path::new(&os_to_string(h, "VLAD_HOME")?),
+        ));
     }
     let home = env
         .exe
@@ -153,11 +157,7 @@ pub fn resolve_kb_dir(home: &Path, env: &Env, cfg: &ConfigView) -> Result<(PathB
     if let Some(k) = cfg.raw.str("kbDir").filter(|k| !k.is_empty()) {
         let p = Path::new(k);
         return Ok((
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                js_resolve(home, p)
-            },
+            js_resolve(home, p), // mutlak da sözcüksel normalize (F-vlad-421)
             true,
         ));
     }
