@@ -348,6 +348,20 @@ describe("güvenlik kararları (değişiklik turu)", () => {
     w(join(vladHome, "dist", "hooks", "push-guard-hook.js"), "// stub");
     expect(await st()).toBe("ok");
   });
+  it("T20261129-10: TS kancası dist'te yokken kayıtlı çalışan VLAD kancası değiştirilmez, hata verilir (fail-open olmasın)", async () => {
+    // kayıtlı çalışan VLAD kancası (çıplak Rust ikilisi); TS yedeği yok → yeni komut (TS) çalışmaz, eskisini silmek korumayı düşürür
+    const bin = join(vladHome, "dist", "hooks", "push-guard");
+    w(bin, "#!/bin/sh\nexit 0\n"); chmodSync(bin, 0o755);
+    const legacy = `"${bin.replace(/\\/g, "/")}"`;
+    w(settings(), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob", hooks: [{ type: "command", command: legacy }] }] } }));
+    const before = readFileSync(settings(), "utf8");
+    expect(existsSync(join(vladHome, "dist", "hooks", "push-guard-hook.js"))).toBe(false);
+    await expect(runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] })).rejects.toThrow(/push-guard-hook\.js/);
+    expect(readFileSync(settings(), "utf8")).toBe(before);
+    w(join(vladHome, "dist", "hooks", "push-guard-hook.js"), "// stub"); // TS yedeği gelince normal yenileme çalışır
+    await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+    expect(readFileSync(settings(), "utf8")).toContain("push-guard-hook.js");
+  });
   describe("T20261129-09: Rust dist/hooks/push-guard ikilisi varsa kanca onu yazar, yoksa TS yedeği", () => {
     const cmds = () => jr(settings()).hooks.PreToolUse.flatMap((e: any) => e.hooks).map((x: any) => x.command as string);
     const bin = () => join(vladHome, "dist", "hooks", "push-guard");

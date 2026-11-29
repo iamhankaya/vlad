@@ -103,7 +103,7 @@ function parseFlags(argv: string[], from: number, spec: Record<string, FlagSpec>
 
 function checkSetup(argv: string[]): Bad | null {
   const rest = argv.slice(1);
-  if (rest.includes("--answers")) return { reason: "setup_answers_unsupported", detail: "setup --answers uzaktan desteklenmez" };
+  if (rest.includes("--answers")) return { reason: "setup_answers_unsupported", detail: "setup --answers uzaktan desteklenmez (yalnız --upgrade / --uninstall <parça> / --only permissions)" };
   if (rest.includes("--dry-run")) return { reason: "bad_flag", detail: "--dry-run uzaktan istenemez" };
   const up = rest.includes("--upgrade"), un = rest.includes("--uninstall");
   if (up && un) return { reason: "conflicting", detail: "--upgrade ve --uninstall birlikte olamaz" };
@@ -112,8 +112,8 @@ function checkSetup(argv: string[]): Bad | null {
       return rest.length === 2 ? null : { reason: "bad_flag", detail: "setup --only tek parça alır, ek bayrak/argüman yok" };
     }
     return rest.length === 0 || ["--yes", "--only", "--confirm"].includes(rest[0]!)
-      ? { reason: "setup_answers_unsupported", detail: "düz setup uzaktan desteklenmez (yalnız --upgrade / --uninstall <parça>)" }
-      : { reason: "bad_flag", detail: "setup yalnız --upgrade ya da --uninstall <parça>" };
+      ? { reason: "setup_answers_unsupported", detail: "düz setup uzaktan desteklenmez (yalnız --upgrade / --uninstall <parça> / --only permissions)" }
+      : { reason: "bad_flag", detail: "setup yalnız --upgrade, --uninstall <parça> ya da --only permissions" };
   }
   if (un) {
     if (rest[0] !== "--uninstall" || rest.length > 2) return { reason: "bad_flag", detail: "setup --uninstall yalnız tek parça alır" };
@@ -121,7 +121,7 @@ function checkSetup(argv: string[]): Bad | null {
   }
   if (rest[0] !== "--upgrade") return { reason: "bad_flag", detail: "setup --upgrade ilk bayrak olmalı" };
   // --only reddedilir: runUpgrade parça seçimini uygulamaz (cli + global-skills + hooks hepsini yazar); dar kapsam göstermek yanıltıcı olurdu
-  if (rest.includes("--only")) return { reason: "bad_flag", detail: "setup --only uzaktan desteklenmez (--upgrade cli + global skill'ler + hooks uygular)" };
+  if (rest.includes("--only")) return { reason: "bad_flag", detail: "--upgrade ile --only birleşmez (--upgrade cli + global skill'ler + hooks uygular; tek parça için yalnız setup --only permissions)" };
   return parseFlags(argv, 2, ARGV_SCHEMA["setup --upgrade"]);
 }
 
@@ -201,7 +201,9 @@ const MAX_ACTION_BYTES = 700;
 function actionLines(op: string, a: string[]): string[] {
   if (op === "setup" && a.includes("--uninstall")) return [`Geri alma: ${flagValue(a, "--uninstall") ?? "?"}`, "Dış etki: yok"];
   if (op === "setup" && a.includes("--only")) {
-    return [`Parça: ${flagValue(a, "--only") ?? "?"}`, "Yazılır: ~/.claude/settings.json PreToolUse push-guard/mode-guard kancası (kanonik, yalnız eklenir/yenilenir) + çalışan push/CI izin kalıpları", "Dış etki: yok"];
+    // Telefonda tam etki görünür (700 bayt sınırı validateRequest'te): yazılan kanca + allow kalıpları (WORKER_PERMISSIONS) + deny sınıfı; kullanıcı düzeyi = tüm Claude oturumları
+    return [`Parça: ${flagValue(a, "--only") ?? "?"}`, "Yazılır: ~/.claude/settings.json PreToolUse push-guard/mode-guard kancası (kanonik, yalnız eklenir/yenilenir)",
+      "İzin allow (tüm Claude oturumları): git push origin vlad/* (-u dahil); gh run list|view|watch|rerun|download; gh workflow run * --ref vlad/*; deny: force/silme/çoklu ref push", "Dış etki: permissions-write"];
   }
   if (op === "setup") {
     const confirm = flagValue(a, "--confirm");

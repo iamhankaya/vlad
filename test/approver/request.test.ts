@@ -138,12 +138,22 @@ describe("approver: setup --only permissions (T20261129-10)", () => {
     expect(argvReason(["setup", "--upgrade", "--only", "permissions"])).toBe("bad_flag");
     expect(argvReason(["setup", "--uninstall", "hooks", "--only", "permissions"])).toBe("bad_flag");
   });
+  it("ret metinleri --only permissions biçimini de anar", () => {
+    for (const argv of [["setup"], ["setup", "--yes"], ["setup", "--only", "hooks"], ["setup", "--bogus"]]) {
+      const r = validateRequest(mk(argv));
+      expect(r.ok, argv.join(" ")).toBe(false);
+      if (!r.ok) expect(r.detail, argv.join(" ")).toContain("--only permissions");
+    }
+  });
   it("bildirim parçayı ve etkisini (settings.json PreToolUse kancası) gösterir; 700 bayt sınırı içinde", () => {
     const g = json("golden-notification-setup-upgrade.json"); process.env.TZ = g.tz; process.env.HOME = process.env.USERPROFILE = g.homedir;
     const m = renderNotification({ ...g.pending, argv: ["setup", "--only", "permissions"] }).message;
     expect(m).toContain("Parça: permissions");
     expect(m).toMatch(/settings\.json/); expect(m).toMatch(/PreToolUse/);
     expect(m).not.toContain("Yükseltme:");
+    expect(m).toContain("Dış etki: permissions-write");
+    for (const s of ["git push origin vlad/*", "gh run", "gh workflow run * --ref vlad/*", "tüm Claude oturumları"]) expect(m, s).toContain(s);
+    expect(Buffer.byteLength(m.split("\n").slice(0, 4).join("\n"), "utf8")).toBeLessThan(700);
     const r = validateRequest(mk(["setup", "--only", "permissions"]));
     expect(r.ok).toBe(true);
   });

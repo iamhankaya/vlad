@@ -21,6 +21,7 @@ export interface AckRecord { v: 1; cid: string; status: AckStatus; id?: string; 
 export type ResultStatus = "done" | "failed" | "interrupted" | "denied" | "expired";
 export interface ResultRecord { v: 1; id: string; status: ResultStatus; exitCode: number | null; stdout: string; stderr: string; reason?: string; finishedAt: string;
   /** Geriye uyumlu eklemeler (salt okuma CLI'si için): isteğin işlemi, argv'si ve beyan edilen isteyeni. */ op?: Op; argv?: string[]; requester?: string;
+  /** Gerçekten yürütülen argv; yalnız onaylanan argv'den farklıysa (ör. `setup --only permissions` sabit `--answers/--confirm` ekler, T20261129-10). */ execArgv?: string[];
   /** Onay zamanı (yalnız onaylanıp yürütülen isteklerde). */ approvedAt?: string }
 export type RejectReason =
   | "not_allowlisted" | "bad_flag" | "bad_value" | "too_large" | "control_char" | "duplicate_flag" | "conflicting"

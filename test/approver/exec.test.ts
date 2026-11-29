@@ -47,14 +47,6 @@ describe("approver: ctx.kb çocuğa aktarılır", () => {
   });
 });
 
-describe("approver: setup --only permissions yürütme argv'si (T20261129-10)", () => {
-  it("alt sürece sabit --answers/--confirm eklenerek verilir; --upgrade aynen", async () => {
-    const run = async (argv: string[]) => (JSON.parse((await createExecutor().run(argv, "t", ctx)).stdout) as { argv: string[] }).argv;
-    expect(await run(["setup", "--only", "permissions"])).toEqual(["setup", "--only", "permissions", "--answers", '{"perms":true}', "--confirm", "permissions-write"]);
-    expect(await run(["setup", "--upgrade"])).toEqual(["setup", "--upgrade"]);
-  });
-});
-
 describe("approver: createExecutor", () => {
   it("argv, token ve temiz env ile çalışır; ortam sızmaz", async () => {
     const saved = { t: process.env.VLAD_TASK_ID, u: process.env.USERPROFILE, n: process.env.NODE_OPTIONS, s: process.env.SECRET_X };

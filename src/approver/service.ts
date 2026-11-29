@@ -5,7 +5,7 @@ import { keyState, mintOpToken, readKey } from "../mode/token.js";
 import { assertSecretParentSecure } from "../mode/secure-fs.js";
 import type { ApproverChannel } from "./ntfy.js";
 import type { Executor } from "./exec.js";
-import { PROTECTED_OPS, approveTag, computeDigest, denyTag, keyGen, newId, newNonce, newTopic, parseDecision, validateRequest, type RandomSource } from "./request.js";
+import { PROTECTED_OPS, approveTag, computeDigest, denyTag, execArgvFor, keyGen, newId, newNonce, newTopic, parseDecision, validateRequest, type RandomSource } from "./request.js";
 import type { Store } from "./store.js";
 import { LIMITS, type AckRecord, type Ctx, type DropReason, type PendingRecord, type ResultRecord, type ResultStatus } from "./types.js";
 
@@ -93,9 +93,12 @@ export async function runApprover(deps: ApproverDeps): Promise<void> {
 
   // --- sonuçlandırma ---
   const settle = (p: PendingRecord, r: { status: ResultStatus; exitCode?: number | null; stdout?: string; stderr?: string; reason?: string; ran?: boolean }, kind: "approve" | "deny" | "expire" | null): void => {
-    const rec: ResultRecord = { v: 1, id: p.id, status: r.status, exitCode: r.exitCode ?? null, stdout: clip(redact(r.stdout ?? "")), stderr: clip(redact(r.stderr ?? "")), ...(r.reason ? { reason: r.reason } : {}), finishedAt: iso(nowMs()), op: p.op, argv: p.argv, requester: p.requester, ...(p.approvedAt ? { approvedAt: p.approvedAt } : {}) };
+    const execArgv = execArgvFor(p.argv), expanded = JSON.stringify(execArgv) !== JSON.stringify(p.argv); // onaylanan argv'den farklıysa gerçekten yürütülen de kaydedilir
+    const rec: ResultRecord = { v: 1, id: p.id, status: r.status, exitCode: r.exitCode ?? null, stdout: clip(redact(r.stdout ?? "")), stderr: clip(redact(r.stderr ?? "")), ...(r.reason ? { reason: r.reason } : {}), finishedAt: iso(nowMs()), op: p.op, argv: p.argv, ...(expanded ? { execArgv } : {}), requester: p.requester, ...(p.approvedAt ? { approvedAt: p.approvedAt } : {}) };
+    // execArgv yalnız sabit genişletmeden (execArgvFor) gelir; sır içermez (log yazıcısı yine de `--answers` değerini maskeler)
+    const xa = expanded ? ` execArgv ${JSON.stringify(execArgv)}` : "";
     try { store.writeResult(rec); } catch (e) { L(`sonuç yazılamadı: ${msg(e)}`); }
-    if (p.approvedAt) L(r.ran ? `çalıştırıldı: ${p.shortId} ${p.op} isteyen ${p.requester} onay ${p.approvedAt} çıkış ${rec.exitCode ?? "-"} (${r.status}) argv ${redact(p.argv.join(" "))}` : `onaylandı, çalıştırılmadı: ${p.shortId} ${p.op} isteyen ${p.requester} onay ${p.approvedAt} (${r.status}: ${r.reason ?? "-"}) argv ${redact(p.argv.join(" "))}`); // F-vlad-359: yalnız spawn edilen sonuç "çalıştırıldı"; her çalıştırma kaydı: isteyen, argv (sonuç dosyasında), onay zamanı, çıkış kodu
+    if (p.approvedAt) L(r.ran ? `çalıştırıldı: ${p.shortId} ${p.op} isteyen ${p.requester} onay ${p.approvedAt} çıkış ${rec.exitCode ?? "-"} (${r.status}) argv ${redact(p.argv.join(" "))}${xa}` : `onaylandı, çalıştırılmadı: ${p.shortId} ${p.op} isteyen ${p.requester} onay ${p.approvedAt} (${r.status}: ${r.reason ?? "-"}) argv ${redact(p.argv.join(" "))}${xa}`); // F-vlad-359: yalnız spawn edilen sonuç "çalıştırıldı"; her çalıştırma kaydı: isteyen, argv (sonuç dosyasında), onay zamanı, çıkış kodu
     if (kind) { try { recordRate(kind); } catch (e) { L(`hız sınırı yazılamadı: ${msg(e)}`); } }
     try { store.clearPending(); } catch (e) { L(`pending.json silinemedi: ${msg(e)}`); }
     if (cur?.id === p.id) cur = null; // yanıt akışı açık kalır (tekrar oynatma `not_pending` olarak loglanır); yeni istek ya da servis durması kapatır
@@ -114,9 +117,11 @@ export async function runApprover(deps: ApproverDeps): Promise<void> {
       const running_: PendingRecord = { ...p, status: "executing" };
       store.writePending(running_); // yazılamazsa spawn edilmez
       cur = running_;
-      const token = PROTECTED_OPS.includes(p.op) ? mintOpToken(p.argv, LIMITS.tokenTtlMs, clock.now()) : ""; // VMT2 yalnız korunan komut kümesinde env'e girer
+      // Çocuğun requireModeAuthority'si process.argv.slice(2)'yi (= YÜRÜTÜLEN argv) belirteçteki özetle karşılaştırır: token ve executor aynı diziyi görmeli (T20261129-10).
+      const execArgv = execArgvFor(p.argv);
+      const token = PROTECTED_OPS.includes(p.op) ? mintOpToken(execArgv, LIMITS.tokenTtlMs, clock.now()) : ""; // VMT2 yalnız korunan komut kümesinde env'e girer
       ran = true;
-      const r = await executor.run(p.argv, token, p.ctx, { signal });
+      const r = await executor.run(execArgv, token, p.ctx, { signal });
       const status: ResultStatus = r.aborted ? "interrupted" : r.timedOut ? "failed" : r.exitCode === 0 ? "done" : "failed";
       const reason = r.aborted ? "servis durduruldu" : r.timedOut ? "zaman aşımı" : undefined;
       settle(p, { status, exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, ...(reason ? { reason } : {}), ran: true }, "approve");
