@@ -410,7 +410,17 @@ impl<'a> Guard<'a> {
                         // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
                         let content = src == CONTENT_SRC;
                         let any_claude = !content && self.dir_protected(src, false, false)?.is_none();
-                        if let Some(h) = self.dir_protected(cand, content, any_claude)? {
+                        let mut hit = self.dir_protected(cand, content, any_claude)?;
+                        if hit.is_none() && !content && !any_claude && fold(&basename(cand)).to_lowercase() == ".claude" {
+                            // gerçek `.claude` çalışma dizinine/atasına kopyalanırsa orada `.claude/settings.json` oluşur (N2)
+                            let cwd = self.cwd();
+                            let d = resolve(&[&cwd, &expand(&dirname(cand))?])?.trim_end_matches('/').to_string();
+                            let cw = resolve(&[&cwd])?.trim_end_matches('/').to_string();
+                            if cw == d || cw.starts_with(&format!("{}/", d)) {
+                                hit = Some("settings");
+                            }
+                        }
+                        if let Some(h) = hit {
                             return Ok(Some(format!("{} ({}: {})", WHY, h, cand)));
                         }
                     }
@@ -844,7 +854,7 @@ fn operand_reads(raw: &str, kind: &str) -> Option<HashSet<String>> {
         prog = p;
     }
     let prog = prog?;
-    let bad = re(&PROG_BAD, r"[>|`$]|⟨b⟩system⟨b⟩|⟨b⟩getline⟨b⟩|@|⟨b⟩(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|readpipe|shift|pop|argv|env|environ|print⟨s⟩*\{|printf⟨s⟩*\{)⟨b⟩");
+    let bad = re(&PROG_BAD, r"[>|`$]|&⟨s⟩*\{|::|⟨b⟩system⟨b⟩|⟨b⟩getline⟨b⟩|@|⟨b⟩(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|readpipe|shift|pop|argv|env|environ|print⟨s⟩*\{|printf⟨s⟩*\{)⟨b⟩");
     if bad.is_match(&prog.to_ascii_lowercase()) {
         return None;
     }
@@ -882,7 +892,7 @@ fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str
     }
     // ortam değişkeniyle kanca/bayrak enjeksiyonu: komutun herhangi bir yerinde ise okuma beyaz listesi geçersiz (TS ENV_INJECT)
     static ENV_INJECT: OnceLock<Regex> = OnceLock::new();
-    if re(&ENV_INJECT, r"(?:^|[⟨WS⟩;&|(])(?i-u:perl5opt|perl5lib|perllib|rubyopt|rubylib|node_options|pythonstartup|pythonpath)⟨s⟩*=").is_match(interp_cmd) {
+    if re(&ENV_INJECT, r#"(?:^|[⟨WS⟩;&|('"])(?i-u:perl5opt|perl5lib|perllib|rubyopt|rubylib|node_options|pythonstartup|pythonpath)⟨s⟩*="#).is_match(interp_cmd) {
         return None;
     }
     // okuma kalıpları: yol dizesi tam ve tek başına (birleştirme/değişken yok); ASCII küçük harfli kopyada eşleşir, ham metinde silinir (bayt konumları aynı)
@@ -1059,7 +1069,7 @@ fn copy_info(raw: &str, cmd_name: &str) -> Option<(Vec<String>, Vec<(String, Str
     let (dests, srcs): (Vec<String>, Vec<String>) = if tgt.is_empty() { (vec![ops[ops.len() - 1].clone()], ops[..ops.len() - 1].to_vec()) } else { (tgt.clone(), ops.clone()) };
     let mut synth: Vec<(String, String)> = Vec::new();
     for s in &srcs {
-        let content = if cmd_name == "rsync" { s.ends_with('/') } else { s == "." || s.ends_with("/.") };
+        let content = s.ends_with('/') || s == "." || s.ends_with("/."); // BSD/macOS `cp -R src/ dst` de içeriği kopyalar
         if content {
             // içerik kopyası (`src/`, `src/.`): hedefin altında ne oluşacağı bilinmez → hedef korunan dizinin atası/eşi olamaz
             for d in &dests {
@@ -1084,11 +1094,35 @@ fn segments(cmd: &str) -> Vec<String> {
 }
 
 /// TS `segmentsEx`: (parça, açan ayraç, kapatan ayraç; `&&`/`||` birleşik) — cd kapsamı (alt kabuk/boru/arka plan) için.
+/// mode-guard.ts `substEnd`: ikamenin son karakterinin indeksi (kapanış yoksa son karakter); `$(` için parantez derinliği sayılır.
+fn subst_end(c: &[char], i: usize) -> usize {
+    if c[i] == '`' {
+        return c[i + 1..].iter().position(|&x| x == '`').map_or(c.len() - 1, |p| i + 1 + p);
+    }
+    let mut d = 1;
+    for (j, &x) in c.iter().enumerate().skip(i + 2) {
+        if x == '(' {
+            d += 1;
+        } else if x == ')' {
+            d -= 1;
+            if d == 0 {
+                return j;
+            }
+        }
+    }
+    c.len() - 1
+}
+
 fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
+    segments_ex_d(cmd, 0)
+}
+
+fn segments_ex_d(cmd: &str, depth: usize) -> Vec<(String, String, String, String)> {
     static CONT: OnceLock<Regex> = OnceLock::new();
     let c = re(&CONT, r"\\\r?\n").replace_all(cmd, "");
     let chars: Vec<char> = c.chars().collect();
     let mut out: Vec<(String, String, String, String)> = Vec::new();
+    let mut extras: Vec<(String, String, String, String)> = Vec::new();
     let mut cur = String::new();
     let mut pre = String::new();
     let mut st = 0usize; // ham parçanın başlangıcı (TS `raw`: tırnaklı hali)
@@ -1109,15 +1143,15 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
                 continue;
             }
             if qc == '"' && (ch == '`' || (ch == '$' && chars.get(idx) == Some(&'('))) {
-                // çift tırnak içinde komut ikamesi (`echo "$(rm -f P)"`) çalışır: ayrı segment
-                let sub = if ch == '$' { '(' } else { ch };
-                out.push((std::mem::take(&mut cur), chars[st..idx - 1].iter().collect(), pre.clone(), sub.to_string()));
-                pre = sub.to_string();
-                st = idx + usize::from(ch == '$');
-                if ch == '$' {
-                    idx += 1;
-                    prev = Some('(');
+                // komut ikamesi: dış segment bütün kalır, gövde ayrıca denetlenir (TS substEnd)
+                let e = subst_end(&chars, idx - 1);
+                if depth < 4 {
+                    let body: String = chars[idx - 1 + if ch == '$' { 2 } else { 1 }..e.max(idx - 1 + if ch == '$' { 2 } else { 1 })].iter().collect();
+                    extras.extend(segments_ex_d(&body, depth + 1));
                 }
+                cur.extend(chars[idx - 1..=e.min(chars.len() - 1)].iter());
+                prev = Some(chars[e.min(chars.len() - 1)]);
+                idx = e + 1;
                 continue;
             }
             if ch == qc {
@@ -1140,6 +1174,19 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
             }
             continue;
         }
+        if ch == '`' || (ch == '$' && chars.get(idx) == Some(&'(')) {
+            // tırnaksız `$(…)`/`…`: aynı (`cp $(dirname x)/a P`)
+            let e = subst_end(&chars, idx - 1);
+            if depth < 4 {
+                let b0 = idx - 1 + if ch == '$' { 2 } else { 1 };
+                let body: String = chars[b0..e.max(b0)].iter().collect();
+                extras.extend(segments_ex_d(&body, depth + 1));
+            }
+            cur.extend(chars[idx - 1..=e.min(chars.len() - 1)].iter());
+            prev = Some(chars[e.min(chars.len() - 1)]);
+            idx = e + 1;
+            continue;
+        }
         if ch == '|' && p == Some('>') {
             cur.push(ch); // F-vlad-412: `>|` noclobber yönlendirmesi bölünmez
             continue;
@@ -1158,6 +1205,7 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
         cur.push(ch);
     }
     out.push((cur, chars[st..].iter().collect(), pre, String::new()));
+    out.extend(extras);
     out.into_iter().map(|(s, r, a, b)| (crate::text::js_trim(&s).to_string(), crate::text::js_trim(&r).to_string(), a, b)).filter(|x| !x.0.is_empty()).collect()
 }
 
@@ -1598,7 +1646,7 @@ mod tests {
 
     #[test]
     fn segments_split() {
-        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e)", "f"]);
+        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e) `f`", "f"]); // ikame metni bütün kalır, gövde ayrıca
         assert_eq!(segments("v\"la\"d mode 'x;y' a\\;b"), vec!["vlad mode x;y a;b"]);
         assert_eq!(segments("x \\"), vec!["x"]);
     }

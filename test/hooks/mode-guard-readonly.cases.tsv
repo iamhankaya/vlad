@@ -49,6 +49,26 @@ deny	rv4-kalan	python3 -c "import shutil;shutil.rmtree('~/.claude')"
 deny	rv4-kalan	ruby -e "require 'fileutils';FileUtils.rm_rf '~/.claude'"
 allow	rv4-kalan	echo "$(date)" > $SC/x.txt
 allow	rv4-kalan	echo "today is `date`"
+deny	rv5-n1	cp "$(dirname $SC/a.json)/a.json" $KB/mode.json
+deny	rv5-n1	cp $(dirname $SC/a.json)/a.json $KB/mode.json
+deny	rv5-n1	cp "$(pwd)/a.json" $KB/mode.json
+deny	rv5-n1	cp "$SC/a.json" "$(echo ~)/.claude/settings.json"
+deny	rv5-n1	sed -i '' "s/night/$(echo off)/" $KB/mode.json
+deny	rv5-n1	rm -f "$(pwd)/x" $KB/mode.json
+deny	rv5-n1	tee "$(pwd)/x" $KB/mode.json
+deny	rv5-n1	mv "$(mktemp)" $KB/mode.json
+deny	rv5-n1	perl -pi -e "s/night/$(echo off)/" $KB/mode.json
+deny	rv5-n1	ln -sf "$(pwd)/a.json" $KB/mode.json
+deny	rv5-n1	cp "`pwd`/a.json" $KB/mode.json
+allow	rv5-n1	cp "$(pwd)/a.json" $SC/b.json
+allow	rv5-n1	echo "today is $(date)"
+allow	rv5-n1	git commit -m "fix: $(date +%F) notes"
+deny	rv5-n2	cp -R ~/.claude $CWD/
+deny	rv5-n2	cp -R ~/.claude .
+allow	rv5-n2	cp -R ~/.claude $SC/bk
+deny	rv5-b7	perl -ne 'BEGIN{&{"CORE::unl"."ink"}("$KB/mode.json")}' $KB/mode.json
+deny	rv5-b8	env 'PERL5OPT=-M5;BEGIN{&{"CORE::unl"."ink"}(@{"AR"."GV"})}' perl -ne 'print' $KB/mode.json
+deny	rv5-content	cp -R $SC/fake/ ~/
 deny	rv4-content	cp -R $SC/fake/. ~/
 deny	rv4-content	rsync -a $SC/fake/ ~/
 allow	rv4-content	cp -R $SC/fake/. $SC/bk
