@@ -38,6 +38,10 @@ describe("config", () => {
       projects: { watchparty: { autonomy: "commit" }, "ashen-bastion": { autonomy: "pr" } },
     });
     expect(cfg.roots.length).toBeGreaterThan(0);
+    // D-vlad-055: sınır Mac'e özgü (16 GB); genel maxParallel Windows'u da sınırlardı (T20261129-09 P3-5)
+    expect(cfg.maxParallel).toBeUndefined();
+    expect(cfg.machines?.find((m) => m.name === "mac")?.maxParallel).toBe(4);
+    expect(cfg.machines?.find((m) => m.name === "windows")?.maxParallel).toBeUndefined();
     expect(Object.keys(cfg).filter((k) => !["roots", "brain", "machines"].includes(k)).sort())
       .toEqual(["defaultAutonomy", "ignore", "kbDir", "launcher", "monitor", "projects", "staleAfterHours", "workerAutoCompact", "worktreeDir"]);
   });

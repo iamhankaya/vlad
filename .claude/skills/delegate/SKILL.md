@@ -28,7 +28,7 @@ vlad project list --json
   ```
   vlad role list --json
   ```
-  `{"roles":[{ "slug", "title", "kind", "summary", "file", "skills" }], ...}`. `advisory` roller (advisor, analyst, architect, security-reviewer; `advisor`'ın odakları `finans`, `pazarlama`, `growth` eski slug'larla alias olarak da verilir, listede görünmez) yalnızca `research`, `executor` roller (developer, tester, designer, devops) yalnızca `dev` görevinde kullanılır.
+  `{"roles":[{ "slug", "title", "kind", "summary", "file", "skills" }], ...}`. `advisory` roller (advisor, analyst, architect, security-reviewer; `advisor`'ın odakları `finans`, `pazarlama`, `growth` eski slug'larla alias olarak da verilir, listede görünmez) yalnızca `research`, `executor` roller (developer, tester, designer, devops, game-developer, game-director) yalnızca `dev` görevinde kullanılır.
 
 ## 2. Döngüyü seç
 
@@ -154,9 +154,9 @@ Yetki, entegrasyon, CI tur kuralı ve gerçek kaynak koruması launch prompt'una
 
 Önce bildirim kanalını hazırla: `ListAgents` çalıştır, ilk satırdaki `This session is <ad>` adını al ve `vlad session register <ad>` çalıştır (açılışta yapıldıysa da tekrar etmek zararsızdır). Böylece çalışan bitince sana `SendMessage` atabilir.
 
-**Boşta aboneliği:** her launch'tan ve her çalışana `SendMessage` ile uyandırmadan sonra o çalışan için `notify_when_idle: true` aboneliği kur. Idle bildirimi gelince görev dosyasını oku (`vlad task list --json`); durum değişmemişse (hâlâ `running`, yeni `## İlerleme` yok) çalışanı `SendMessage` ile dürt ("görev dosyasına bak, sonraki adıma geç"); `blocked`/`awaiting_approval` ise `/status`.
+**Boşta aboneliği:** her launch'tan ve her çalışana `SendMessage` ile uyandırmadan sonra o çalışan için `notify_when_idle: true` aboneliği kur. Idle bildirimi gelince görev dosyasını oku (`vlad task list --json`); durum değişmemişse (hâlâ `running`, yeni `## İlerleme` yok) çalışanı `SendMessage` ile dürt ("görev dosyasına bak, sonraki adıma geç"; mesaj ulaşmıyorsa `vlad task nudge <id> "<metin>"` pencereye doğrudan yazar); `blocked`/`awaiting_approval` ise `/status`.
 
-Sonra çalışanı başlat. Bu komutu **PowerShell aracıyla** çalıştır, Bash aracıyla değil. Pencere WMI (`Win32_Process.Create`) ile açılır ve bu çağrı Bash aracından çalıştırılınca başarısız olur (kod 8):
+Sonra çalışanı başlat. Mac beyinde komutu Bash aracıyla çalıştır (pencere tmux/terminalde açılır). Yalnız Windows beyinde **PowerShell aracıyla** çalıştır: pencere WMI (`Win32_Process.Create`) ile açılır ve Bash aracından çalıştırılınca başarısız olur (kod 8):
 
 ```
 vlad task launch <id> --json

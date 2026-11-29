@@ -2,7 +2,7 @@
 
 Bu dizinde iki tür skill var:
 
-- **VLAD'ın kendi skill'leri:** `scan`, `delegate`, `status`, `digest`.
+- **VLAD'ın kendi skill'leri:** `scan`, `delegate`, `status`, `digest`, `integrate`, `second-opinion`, `setup-audit`, `release`, `bulgu-tarama`.
 - **Rol skill'leri (vendored):** bulut çalışan session'ları eklenti (plugin) kuramadığı için rollerin `skills:` alanındaki skill'ler buraya kopyalandı (vlad kartı, açık konu C10). Claude Code bu dizindeki skill'leri her session'da otomatik yükler. Kopyalar `iamhankaya/medialog` reposundaki vendored kopyalardan (architect skill'leri doğrudan superpowers kaynağından) alındı; içerik değiştirilmedi. Güncellemek için kaynaktan yeniden kopyalayın.
 
 | Skill | Kaynak | Commit | Lisans |

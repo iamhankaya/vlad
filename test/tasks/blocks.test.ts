@@ -133,6 +133,16 @@ describe("blocks/ çok makine işçisi bloğu (T20261125-52)", () => {
       expect(text({ autonomy: "commit", ...c }), JSON.stringify(c)).not.toContain(MARK);
     }
   });
+  it("T20261129-09 E6: Mac bellek satırı yalnız macMemory (darwin), local ve plan dışı promptta", () => {
+    const t = text({ autonomy: "commit", macMemory: true });
+    expect(t).toContain("CARGO_BUILD_JOBS=2");
+    expect(t).toContain("--maxWorkers=4");
+    for (const c of [{}, { macMemory: false }, { mode: "cloud" as const, macMemory: true }, { autonomy: "plan" as const, macMemory: true }]) {
+      expect(text({ autonomy: "commit", ...c }), JSON.stringify(c)).not.toContain("CARGO_BUILD_JOBS");
+    }
+    expect(buildPrompt("f.md", "commit", undefined, { taskId: ID, parent: null, macMemory: true })).toContain("CARGO_BUILD_JOBS=2");
+    expect(buildPrompt("f.md", "commit", undefined, { taskId: ID, parent: null })).not.toContain("CARGO_BUILD_JOBS");
+  });
   it("buildPrompt: remote ctx bloğu taşır, ctx'siz/beyin taşımaz", () => {
     const base = { taskId: ID, parent: null };
     expect(buildPrompt("f.md", "commit", undefined, { ...base, remote: true })).toContain(MARK);

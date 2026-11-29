@@ -5,7 +5,7 @@ description: Bir ya da birkaç projenin açık düşük/bilgi (isteğe bağlı o
 
 # /bulgu-tarama — bulgu hijyeni taraması
 
-VLAD ana oturumu yürütür. Kb'ye **yalnız `vlad` CLI** ile yazılır (elle düzenleme yok). Karar kuralları D-genel-008 (bulgu döngüsü) ve D-genel-015 (kapı yetkisi) ile uyumludur; kod değiştirmez.
+VLAD ana oturumu yürütür. Kb'ye **yalnız `vlad` CLI** ile yazılır (elle düzenleme yok). Karar kuralları D-genel-008 (bulgu döngüsü) ve D-genel-033 (yalnız orta ve üstü bulgu kaydı) ile uyumludur; merge/push CLAUDE.md "Yetki sınırları"na göre açık onay ister (süreli kapı yetkisi D-genel-015/017 bitti); kod değiştirmez.
 
 ## Girdi
 

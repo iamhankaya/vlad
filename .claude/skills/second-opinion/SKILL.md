@@ -5,7 +5,7 @@ description: Codex ile bağımsız 3. göz alır — architect planı eleştiris
 
 # second-opinion — Codex 3. göz
 
-Windows'ta tüm `codex` çağrılarına `-c 'windows.sandbox="unelevated"'` ekle (onsuz sandbox komutları "blocked by policy" ile reddeder ve repo okunamaz). Komutları **PowerShell aracıyla** çalıştır. Eleştiri modeli `gpt-6-astra`, orta efor.
+Windows'ta tüm `codex` çağrılarına `-c 'windows.sandbox="unelevated"'` ekle (onsuz sandbox komutları "blocked by policy" ile reddeder ve repo okunamaz). Windows makinesinde komutları **PowerShell aracıyla**, Mac'te Bash ile çalıştır. Eleştiri modeli `gpt-6-astra`, orta efor.
 
 **Yedek (her mod):** model yoksa ya da komut model nedeniyle başarısızsa model ve efor `-c`'leri olmadan (varsayılan modelle) **bir kez** daha dene ve bunu `vlad task log`'a yaz. Codex kurulu değilse (`codex --version` hata verir), yine başarısız olursa ya da bulut modunda Codex oturumu yoksa atla; `vlad task log <id> "Codex alınamadı: <neden>"` yaz ve kullanıcıya/plan raporuna "Codex eleştirisi (review) alınamadı: <neden>" de. Sessiz atlama yok.
 

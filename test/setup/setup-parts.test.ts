@@ -1,11 +1,12 @@
 // vlad setup parça/orkestrasyon testleri (T20261110-05). Her test geçici HOME/claudeDir/vladHome kullanır; gerçek ~/.claude ve kb'ye dokunulmaz.
 // Gerçek gh/launchctl/schtasks/git-clone yok: komut yürütücü sahte (setRunner).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rmTemp } from "../helpers.js";
+import { spawnGuarded as spawnSync } from "../support/spawn-vlad.js";
 import { setRunner, toolInvocation, type Runner } from "../../src/setup/io.js";
 import { buildContext, runAddWorker, runCheck, runJoin, runSetup, runUninstall, runUpgrade } from "../../src/setup/run.js";
 import { WORKER_DENY, WORKER_PERMISSIONS } from "../../src/setup/parts-files.js";
@@ -346,6 +347,148 @@ describe("güvenlik kararları (değişiklik turu)", () => {
     expect(await st()).toBe("eksik");
     w(join(vladHome, "dist", "hooks", "push-guard-hook.js"), "// stub");
     expect(await st()).toBe("ok");
+  });
+  describe("T20261129-09: Rust dist/hooks/push-guard ikilisi varsa kanca onu yazar, yoksa TS yedeği", () => {
+    const cmds = () => jr(settings()).hooks.PreToolUse.flatMap((e: any) => e.hooks).map((x: any) => x.command as string);
+    const bin = () => join(vladHome, "dist", "hooks", "push-guard");
+    const tsHook = () => join(vladHome, "dist", "hooks", "push-guard-hook.js");
+    const item = async (o: { platform?: "darwin" | "win32" | "linux" } = {}) => (await runCheck(ctx({}, o), { only: ["permissions"] })).parts[0]!.items!.find((i: any) => i.id === "permissions:push-guard")!;
+    /** mtime'ı şimdiye göre saniye kaydırır (sarmalayıcının `-ot` karşılaştırması ve setup bayatlık eşiği için). */
+    const age = (f: string, secs: number) => { const t = new Date(Date.now() + secs * 1000); utimesSync(f, t, t); };
+    /** Gerçekten çalışan zararsız ikili (setup `{}` girdisiyle koşup çıkış 0 bekler), TS kancasından yeni. */
+    const good = (x = true) => { w(bin(), "#!/bin/sh\nexit 0\n"); chmodSync(bin(), x ? 0o755 : 0o644); w(tsHook(), "// stub"); age(tsHook(), -5); age(bin(), 5); };
+    const wrote = () => cmds().filter((x) => x.includes("push-guard"));
+    const setup = (o: { platform?: "darwin" | "win32" | "linux" } = {}) => runSetup(ctx(perms(), { yes: true, ...o }), { only: ["permissions"] });
+    const isWrapper = (c: string) => c.startsWith("sh -c ") && c.includes(bin()) && c.includes("push-guard-hook.js") && c.includes("exec node");
+    it("ikili yoksa node TS kancası yazılır", async () => {
+      await setup();
+      expect(cmds().filter((c) => /push-guard-hook\.js"$/.test(c.replace(/\\/g, "/")))).toHaveLength(1);
+    });
+    it("ikili taze ve +x ise sarmalayıcı yazılır (ikili varsa ikili, yoksa TS'e düşer); çift kayıt yok; check ok", async () => {
+      good();
+      await setup(); await setup();
+      const c = cmds().filter((x) => x.includes("push-guard"));
+      expect(c).toHaveLength(1);
+      expect(isWrapper(c[0]!)).toBe(true);
+      expect((await item()).status).toBe("ok");
+    });
+    it("sarmalayıcı gerçekten çalışır: ikili varsa onu, yoksa TS kancasını çalıştırır (127 ile fail-open olmaz)", async () => {
+      if (process.platform === "win32") return;
+      w(bin(), "#!/bin/sh\necho RUST"); chmodSync(bin(), 0o755);
+      w(tsHook(), "console.log('TS')"); age(tsHook(), -5); age(bin(), 5);
+      await setup();
+      const cmd = cmds().find((x) => x.includes("push-guard"))!;
+      expect(execFileSync("/bin/sh", ["-c", cmd]).toString().trim()).toBe("RUST");
+      rmTemp(bin());
+      expect(execFileSync("/bin/sh", ["-c", cmd]).toString().trim()).toBe("TS");
+    });
+    it("P2-A: sarmalayıcı çalışma anında bayat ikiliyi de atlar (npm run build TS'i tazelediyse ikili TS'ten eskidir) ve TS'in ret çıkışı 2 korunur", async () => {
+      if (process.platform === "win32") return;
+      w(bin(), "#!/bin/sh\nexit 0\n"); chmodSync(bin(), 0o755);
+      w(tsHook(), "process.exit(2)");
+      age(bin(), 5); age(tsHook(), -5);
+      await setup();
+      const cmd = wrote()[0]!;
+      expect(isWrapper(cmd)).toBe(true);
+      expect(spawnSync("/bin/sh", ["-c", cmd], { input: "{}" }).status).toBe(0); // ikili taze: onu çalıştırır
+      age(tsHook(), 20); // TS yeniden derlendi: ikili artık TS'ten eski
+      const r = spawnSync("/bin/sh", ["-c", cmd], { input: "{}" });
+      expect(r.status).toBe(2); // TS çalıştı, ret çıkışı korundu
+    });
+    it("P3-B: sıfır baytlık, bozuk (çıkış ≠ 0) ya da dizin olan ikili ok sayılmaz: TS yazılır", async () => {
+      for (const make of [
+        () => { w(bin(), ""); chmodSync(bin(), 0o755); },
+        () => { w(bin(), "#!/bin/sh\nexit 3\n"); chmodSync(bin(), 0o755); },
+        () => { mkdirSync(bin(), { recursive: true }); },
+      ]) {
+        rmTemp(bin());
+        w(tsHook(), "// stub"); age(tsHook(), -5);
+        make();
+        await setup();
+        expect(wrote().every((x) => !isWrapper(x)), "bozuk ikili için TS beklenir").toBe(true);
+        rmTemp(settings());
+      }
+    });
+    it("P3-A: Cargo.lock / src/mode/guard.ts / src/mode/token.ts / src/kb/home.ts daha yeniyse ikili bayat sayılır", async () => {
+      for (const f of [["native", "push-guard", "Cargo.lock"], ["src", "mode", "guard.ts"], ["src", "mode", "token.ts"], ["src", "kb", "home.ts"]]) {
+        rmTemp(settings());
+        good();
+        const p = join(vladHome, ...f);
+        w(p, "// yeni"); age(p, 60);
+        await setup();
+        expect(wrote().every((x) => !isWrapper(x)), f.join("/")).toBe(true);
+        rmTemp(p);
+      }
+    });
+    it("P3-C: sarmalayıcı kayıtlı ama ikili eski → ayrı metin: kanca çalışıyor ama ikili güncel değil", async () => {
+      good();
+      await setup();
+      const p = join(vladHome, "native", "push-guard", "src", "main.rs");
+      w(p, "// yeni"); age(p, 60);
+      const r = await item();
+      expect(r.status).toBe("eski");
+      expect(r.evidence).toMatch(/kanca çalışıyor/);
+      expect(r.evidence).toMatch(/ikili eski|güncel değil/);
+    });
+    it("P3-D: eski Windows biçimi \"…/push-guard.exe\" yeniden kurulumda ve uninstall'da temizlenir", async () => {
+      const exe = `"${join(vladHome, "dist", "hooks", "push-guard.exe").replace(/\\/g, "/")}"`;
+      const seed = () => w(settings(), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob", hooks: [{ type: "command", command: exe }] }] } }));
+      seed();
+      w(tsHook(), "// stub");
+      await setup({ platform: "win32" });
+      expect(cmds().includes(exe)).toBe(false);
+      expect(wrote()).toHaveLength(1);
+      seed();
+      await runUninstall(ctx(), "hooks");
+      expect(cmds().includes(exe)).toBe(false);
+    });
+    it("+x'siz ikili: TS yazılır, check ikiliyi kullanılabilir saymaz", async () => {
+      good(false);
+      await setup();
+      expect(cmds().filter((x) => x.includes("push-guard")).every((x) => !isWrapper(x))).toBe(true);
+      expect((await item()).status).toBe("ok");
+    });
+    it("bayat ikili (native/push-guard kaynağı daha yeni): TS yazılır; Rust kayıtlıysa check 'eski'", async () => {
+      good();
+      await setup();
+      expect(isWrapper(cmds().find((x) => x.includes("push-guard"))!)).toBe(true);
+      const src = join(vladHome, "native", "push-guard", "src", "main.rs");
+      w(src, "// yeni");
+      const future = new Date(Date.now() + 60_000);
+      utimesSync(src, future, future);
+      const it1 = await item();
+      expect(it1.status).toBe("eski");
+      await setup();
+      expect(cmds().filter((x) => x.includes("push-guard")).every((x) => !isWrapper(x))).toBe(true);
+      expect((await item()).status).toBe("ok");
+    });
+    it("TS kayıtlı ama taze ikili hazır: check 'eski' (geçiş metni); setup yeniden koşunca sarmalayıcıya geçer", async () => {
+      w(tsHook(), "// stub");
+      await setup();
+      good();
+      const r = await item();
+      expect(r.status).toBe("eski");
+      expect(r.evidence).toMatch(/geçiş|Rust/);
+      await setup();
+      expect(isWrapper(cmds().find((x) => x.includes("push-guard"))!)).toBe(true);
+    });
+    it("kayıtlı tırnaklı Rust komutu (eski biçim) ikili silinince kanca düşer: check 'eksik'", async () => {
+      w(settings(), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob", hooks: [{ type: "command", command: `"${bin()}"` }] }] } }));
+      w(tsHook(), "// stub");
+      expect((await item()).status).not.toBe("ok");
+    });
+    it("win32: Rust kullanılmaz, node \"…\" biçimi korunur (PowerShell'de tırnaklı dize çağrı değil)", async () => {
+      good();
+      await setup({ platform: "win32" });
+      const c = cmds().find((x) => x.includes("push-guard"))!;
+      expect(c).toMatch(/^node ".*push-guard-hook\.js"$/);
+    });
+    it("uninstall tüm biçimleri (TS, sarmalayıcı) siler", async () => {
+      good();
+      await setup();
+      await runUninstall(ctx(), "hooks");
+      expect((jr(settings()).hooks?.PreToolUse ?? []).flatMap((e: any) => e.hooks).some((x: any) => /push-guard/.test(x.command))).toBe(false);
+    });
   });
   describe("F-vlad-287: push-guard hook'u mod korumasını da kapsar (matcher Bash + dosya yazma araçları)", () => {
     const guardEntries = () => jr(settings()).hooks.PreToolUse.filter((e: any) => e.hooks.some((x: any) => x.command.includes("push-guard-hook.js")));

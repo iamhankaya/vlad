@@ -1,6 +1,7 @@
 // Dosya yazan parçalar (T20261110-05): cli, global-skills, repo-skills, hooks, permissions, plugins, config, kb.
 // Kural: apply önce check koşar, ok ise yazmaz; kullanıcı ayarı silinmez/ezilmez (çakışan raporlanır); JSON değişimi yedekli.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { HOOK_TIMEOUT_S, globalSkillNames, hookCommand, isDeadSessionReportHook, isSessionReportHook, mergeSessionEndHook } from "../install.js";
 import { KB_GITIGNORE } from "../kb/commit.js";
@@ -142,11 +143,11 @@ export const hooksPart: SetupPart = {
   },
   async uninstall(c) {
     const cmd = hookCommand(c.vladHome);
-    const guard = pushGuardCommand(c.vladHome);
+    const guard = pushGuardVariants(c.vladHome);
     const r = updateJson(c, settingsPath(c), (d) => {
       if (Array.isArray(d?.hooks?.SessionEnd)) d.hooks.SessionEnd = d.hooks.SessionEnd.map((e: any) => (Array.isArray(e?.hooks) ? { ...e, hooks: e.hooks.filter((h: any) => h?.command !== cmd && !isDeadSessionReportHook(h?.command)) } : e)).filter((e: any) => !Array.isArray(e?.hooks) || e.hooks.length);
       // F-vlad-330: permissions parçasının yazdığı push-guard PreToolUse hook'u (yalnız tam komut eşleşmesi; kullanıcının hook'u kalır)
-      if (Array.isArray(d?.hooks?.PreToolUse)) d.hooks.PreToolUse = d.hooks.PreToolUse.map((e: any) => (Array.isArray(e?.hooks) ? { ...e, hooks: e.hooks.filter((h: any) => h?.command !== guard) } : e)).filter((e: any) => !Array.isArray(e?.hooks) || e.hooks.length);
+      if (Array.isArray(d?.hooks?.PreToolUse)) d.hooks.PreToolUse = d.hooks.PreToolUse.map((e: any) => (Array.isArray(e?.hooks) ? { ...e, hooks: e.hooks.filter((h: any) => !guard.includes(h?.command)) } : e)).filter((e: any) => !Array.isArray(e?.hooks) || e.hooks.length);
       return d;
     });
     return result("hooks", r.changed ? [{ kind: "write", what: "SessionEnd/push-guard girişi kaldırıldı", target: settingsPath(c) }] : [{ kind: "skip", what: "kayıtlı değil" }], r.backup ? [r.backup] : []);
@@ -175,21 +176,89 @@ export const WORKER_DENY = [
   ...COMBINED_SHORT,
 ];
 /** F-vlad-324: PreToolUse(Bash) push-guard hook'u (çalışan `git push` argv doğrulaması). */
-const pushGuardCommand = (home: string): string => `node "${join(home, "dist", "hooks", "push-guard-hook.js").replace(/\\/g, "/")}"`;
+const pushGuardTsCommand = (home: string): string => `node "${join(home, "dist", "hooks", "push-guard-hook.js").replace(/\\/g, "/")}"`;
+/** Rust ikilisi (`node scripts/build-native.mjs`; D-vlad-093): hızlı kanca. */
+const pushGuardBin = (home: string): string => join(home, "dist", "hooks", "push-guard");
+/** İlk sürüm (T20261129-09 ilk tur): çıplak tırnaklı ikili yolu; ikili silinince 127 ile fail-open olurdu. Yalnız eski kaydı tanımak/silmek için. */
+const pushGuardLegacyRustCommand = (home: string): string => `"${pushGuardBin(home).replace(/\\/g, "/")}"`;
+/** Eski Windows biçimi (`push-guard.exe`); yalnız eski kaydı tanımak/silmek için (P3-D). */
+const pushGuardLegacyExeCommand = (home: string): string => `"${join(home, "dist", "hooks", "push-guard.exe").replace(/\\/g, "/")}"`;
+type RustState = "ok" | "yok" | "x-yok" | "bozuk" | "bayat" | "n/a";
+/** İkilinin bayatlığını belirleyen kaynaklar (kanca mantığı + mod koruması + kb ev dizini + derleme girdileri). */
+const RUST_SOURCES = [["native", "push-guard", "src"], ["src", "hooks"], ["native", "push-guard", "Cargo.toml"], ["native", "push-guard", "Cargo.lock"], ["src", "mode", "guard.ts"], ["src", "mode", "token.ts"], ["src", "kb", "home.ts"]];
+/**
+ * Rust ikilisinin kullanılabilirliği: win32'de hiç (node "…" biçimi korunur), yok, dosya değil/çalıştırılamaz (+x yok),
+ * bozuk (zararsız `{}` girdisiyle bir kez koşunca çıkış 0 vermiyor) ya da kaynaktan eski (`cli:dist` newestMtime kalıbı).
+ */
+function rustGuardState(home: string, platform: string): RustState {
+  if (platform === "win32") return "n/a";
+  const bin = pushGuardBin(home);
+  if (!existsSync(bin)) return "yok";
+  try { if (!statSync(bin).isFile()) return "bozuk"; accessSync(bin, fsConstants.X_OK); } catch { return "x-yok"; }
+  const r = spawnSync(bin, [], { input: "{}", timeout: 5000, stdio: ["pipe", "ignore", "ignore"] });
+  if (r.error || r.status !== 0) return "bozuk";
+  const src = Math.max(...RUST_SOURCES.map((p) => { const f = join(home, ...p); return existsSync(f) && statSync(f).isDirectory() ? newestMtime(f) : statMtime(f); }));
+  return src > statMtime(bin) + 1000 ? "bayat" : "ok";
+}
+/**
+ * Taze ikili varken kayıtlı komut POSIX sarmalayıcıdır: ikili çalıştırılabilirse onu, değilse (silinmiş/+x'siz) TS kancasını `exec` eder.
+ * Böylece koruma hiçbir derleme durumunda sessizce düşmez (kayıtlı komut hep çalışan bir giriş noktasıdır).
+ * Yol kabuk için özel karakter içeriyorsa sarmalayıcı kurulmaz (TS komutu).
+ */
+const pushGuardWrapperCommand = (home: string): string | null => {
+  const bin = pushGuardBin(home).replace(/\\/g, "/"), ts = join(home, "dist", "hooks", "push-guard-hook.js").replace(/\\/g, "/");
+  if (/['"$`\\\n]/.test(bin + ts)) return null;
+  // `-ot`: `npm run build` TS kancasını yeniden yazar; ikili ondan eskiyse çalışma anında da bayat sayılır (P2-A)
+  return `sh -c 'if [ -f "${bin}" ] && [ -x "${bin}" ] && [ ! "${bin}" -ot "${ts}" ]; then exec "${bin}"; else exec node "${ts}"; fi'`;
+};
+/** İkili taze ve çalıştırılabilirse sarmalayıcı, aksi hâlde TS yedeği (T20261129-09). */
+const pushGuardCommand = (home: string, platform: string = process.platform): string =>
+  (rustGuardState(home, platform) === "ok" ? pushGuardWrapperCommand(home) : null) ?? pushGuardTsCommand(home);
+/** Uninstall/yenileme için VLAD'a ait her biçim. */
+const pushGuardVariants = (home: string): string[] => [pushGuardTsCommand(home), pushGuardLegacyRustCommand(home), pushGuardLegacyExeCommand(home), ...(pushGuardWrapperCommand(home) ? [pushGuardWrapperCommand(home)!] : [])];
 /** F-vlad-287: aynı hook mod korumasını da yürütür (Bash komutu + kb mode.json'a Edit/Write); matcher bu araçların hepsini kapsamalı. */
 const GUARD_MATCHER = "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob";
 const hasPushGuard = (d: any, cmd: string): boolean => (d?.hooks?.PreToolUse ?? []).some((e: any) => e?.matcher === GUARD_MATCHER && Array.isArray(e?.hooks) && e.hooks.some((h: any) => h?.command === cmd));
-function mergePushGuard(d: any, cmd: string): any {
-  if (hasPushGuard(d, cmd)) return d;
+function mergePushGuard(d: any, cmd: string, variants: string[] = [cmd]): any {
+  const stale = variants.filter((v) => v !== cmd);
+  const hasStale = (d?.hooks?.PreToolUse ?? []).some((e: any) => Array.isArray(e?.hooks) && e.hooks.some((h: any) => stale.includes(h?.command)));
+  if (hasPushGuard(d, cmd) && !hasStale) return d;
   if (d.hooks !== undefined && (d.hooks === null || typeof d.hooks !== "object")) throw new Error("settings.json: hooks bir nesne değil; elle düzeltin");
   if (d.hooks?.PreToolUse !== undefined && !Array.isArray(d.hooks.PreToolUse)) throw new Error("settings.json: hooks.PreToolUse bir dizi değil; elle düzeltin");
   // eski sürüm (matcher "Bash"): girdiyi genişletmek kullanıcının yan hook'unu da genişletirdi; VLAD'ın hook'u çıkarılıp yeni girdiye taşınır, kullanıcı girdisi olduğu gibi kalır
-  const rest = (d.hooks?.PreToolUse ?? []).map((e: any) => (Array.isArray(e?.hooks) ? { ...e, hooks: e.hooks.filter((h: any) => h?.command !== cmd) } : e)).filter((e: any) => !Array.isArray(e?.hooks) || e.hooks.length);
+  const rest = (d.hooks?.PreToolUse ?? []).map((e: any) => (Array.isArray(e?.hooks) ? { ...e, hooks: e.hooks.filter((h: any) => !variants.includes(h?.command)) } : e)).filter((e: any) => !Array.isArray(e?.hooks) || e.hooks.length);
   d.hooks = { ...(d.hooks ?? {}), PreToolUse: [...rest, { matcher: GUARD_MATCHER, hooks: [{ type: "command", command: cmd, timeout: HOOK_TIMEOUT_S }] }] };
   return d;
 }
 /** F-vlad-287: hook komutu `node …` ile başlar; node PATH'te yoksa hook hiç çalışmaz (çıkış ≠ 2 = engelleme yok, sessizce fail-open). Komutu `|| exit 2` ile sarmak bilerek yapılmadı: dist silinirse/taşınırsa TÜM Claude oturumlarının her Bash/Edit çağrısı kilitlenirdi. */
 const nodeOnPath = (env: NodeJS.ProcessEnv = process.env): boolean => (env.PATH ?? env.Path ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean).some((d) => ["node", "node.exe", "node.cmd"].some((n) => existsSync(join(d, n))));
+/** push-guard kancasının kayıt/ikili durumu (P2-1, P2-2, P3-1, P3-2): koruma hiçbir durumda sessizce düşmesin. */
+function pushGuardCheck(data: any, home: string, platform: string): { status: "ok" | "eksik" | "eski"; evidence: string; rustHint?: boolean } {
+  const rs = rustGuardState(home, platform);
+  const ts = pushGuardTsCommand(home), wrapper = pushGuardWrapperCommand(home), legacy = pushGuardLegacyRustCommand(home);
+  const tsFile = existsSync(join(home, "dist", "hooks", "push-guard-hook.js")), nodeOk = nodeOnPath();
+  const tsWorks = tsFile && nodeOk;
+  const tsWhy = !nodeOk ? "koruma çalışmıyor: node PATH'te bulunamadı (hook komutu `node …` ile başlar)" : "dist/hooks/push-guard-hook.js derlenmemiş (koruma çalışmıyor)";
+  const expected = pushGuardCommand(home, platform);
+  const ok = (what: string) => ({ status: "ok" as const, evidence: what });
+  if (hasPushGuard(data, expected)) {
+    if (expected === ts) return tsWorks ? ok("PreToolUse push-guard hook'u kayıtlı") : { status: "eksik", evidence: tsWhy };
+    return ok("PreToolUse push-guard hook'u kayıtlı (Rust ikilisi; yoksa TS yedeği)");
+  }
+  const rsText = rs === "bayat" ? "kaynaktan eski" : rs === "x-yok" ? "çalıştırılabilir değil (+x yok)" : rs === "bozuk" ? "bozuk (zararsız girdiyle çıkış 0 vermedi)" : rs === "yok" ? "yok" : "bu platformda kullanılmaz";
+  if (wrapper && hasPushGuard(data, wrapper)) { // sarmalayıcı kayıtlı ama beklenen TS: ikili eski/+x'siz/yok/bozuk
+    if (rs === "bayat") return { status: "eski", evidence: "kanca çalışıyor (sarmalayıcı bayat ikiliyi atlayıp TS'e düşer) ama ikili eski, güncel değil; node scripts/build-native.mjs ile yenileyin ya da vlad setup --only permissions", rustHint: true };
+    if (rs === "bozuk" || rs === "n/a") return { status: "eksik", evidence: `kayıtlı sarmalayıcının Rust ikilisi ${rsText}: kanca çalışmayabilir; vlad setup --only permissions (TS yazar)`, rustHint: true };
+    return tsWorks ? ok(`push-guard kayıtlı; Rust ikilisi ${rsText}, sarmalayıcı TS yedeğine düşer`) : { status: "eksik", evidence: `Rust ikilisi ${rsText} ve TS yedeği çalışmıyor: ${tsWhy}` };
+  }
+  if (hasPushGuard(data, ts) && rs === "ok") return { status: "eski", evidence: "geçiş: TS kancası kayıtlı, taze Rust ikilisi hazır; sarmalayıcıya geçmek için vlad setup --only permissions" };
+  if (hasPushGuard(data, legacy)) {
+    return rs === "ok"
+      ? { status: "eski", evidence: "geçiş: çıplak Rust ikili komutu kayıtlı (ikili silinirse koruma düşer); sarmalayıcıya geçmek için vlad setup --only permissions" }
+      : { status: "eksik", evidence: `kayıtlı Rust ikilisi ${rsText}: kanca çalışmaz, koruma düşmüş olabilir`, rustHint: true };
+  }
+  return { status: "eksik", evidence: !nodeOk ? tsWhy : "PreToolUse push-guard hook'u yok, eski matcher ile kayıtlı ya da dist/hooks/push-guard-hook.js derlenmemiş (koruma çalışmıyor)" };
+}
 const isWorktreeRoot = (home: string): boolean => existsSync(join(home, ".git")) && statSync(join(home, ".git")).isFile();
 function kbOutside(c: SetupContext): string | null {
   const kb = resolveKbDir(c.vladHome).dir;
@@ -205,12 +274,12 @@ export const permissionsPart: SetupPart = {
     const deny: string[] = s.data?.permissions?.deny ?? [];
     const miss = [...WORKER_PERMISSIONS.filter((p) => !allow.includes(p)), ...WORKER_DENY.filter((p) => !deny.includes(p))];
     const kb = kbOutside(c);
-    const nodeOk = nodeOnPath();
-    const guardOk = hasPushGuard(s.data, pushGuardCommand(c.vladHome)) && existsSync(join(c.vladHome, "dist", "hooks", "push-guard-hook.js")) && nodeOk;
+    const guard = pushGuardCheck(s.data, c.vladHome, c.platform);
+    const guardOk = guard.status === "ok";
     const dirs: string[] = s.data?.permissions?.additionalDirectories ?? [];
     return compose("permissions", [
       { required: "isteğe bağlı", item: item("permissions:worker-push-ci", miss.length ? "eksik" : "ok", miss.length ? `${miss.length}/${WORKER_PERMISSIONS.length + WORKER_DENY.length} çalışan push/CI allow+deny kalıbı eksik` : "çalışan push/CI kalıpları var", "vlad setup --only permissions (onay ister)") },
-      { required: "isteğe bağlı", item: isWorktreeRoot(c.vladHome) ? item("permissions:push-guard", "n/a", "VLAD kökü worktree: hook yolu gömülmez (ana kopyadan kurun)") : item("permissions:push-guard", guardOk ? "ok" : "eksik", guardOk ? "PreToolUse push-guard hook'u kayıtlı" : !nodeOk ? "koruma çalışmıyor: node PATH'te bulunamadı (hook komutu `node …` ile başlar)" : "PreToolUse push-guard hook'u yok, eski matcher ile kayıtlı ya da dist/hooks/push-guard-hook.js derlenmemiş (koruma çalışmıyor)", "vlad setup --only permissions (onay ister); önce npm run build") },
+      { required: "isteğe bağlı", item: isWorktreeRoot(c.vladHome) ? item("permissions:push-guard", "n/a", "VLAD kökü worktree: hook yolu gömülmez (ana kopyadan kurun)") : item("permissions:push-guard", guard.status, guard.evidence, guardOk ? undefined : "vlad setup --only permissions (onay ister); önce npm run build" + (guard.rustHint ? " && node scripts/build-native.mjs" : "")) },
       { required: "isteğe bağlı", item: kb ? item("permissions:additional-dirs", dirs.includes(kb) ? "ok" : "eksik", dirs.includes(kb) ? "kb additionalDirectories'te" : "kb additionalDirectories'te yok", "vlad setup --only permissions (onay ister)") : item("permissions:additional-dirs", "n/a", "kb VLAD_HOME içinde") },
     ]);
   },
@@ -228,7 +297,7 @@ export const permissionsPart: SetupPart = {
         d.permissions.allow = [...(d.permissions.allow ?? []), ...WORKER_PERMISSIONS.filter((p) => !(d.permissions.allow ?? []).includes(p))];
         d.permissions.deny = [...(d.permissions.deny ?? []), ...WORKER_DENY.filter((p) => !(d.permissions.deny ?? []).includes(p))]; // mevcut deny korunur
       }
-      if (wantPerms && !isWorktreeRoot(c.vladHome)) mergePushGuard(d, pushGuardCommand(c.vladHome)); // worktree kökünde yol gömülmez (hooks part ile aynı kural)
+      if (wantPerms && !isWorktreeRoot(c.vladHome)) mergePushGuard(d, pushGuardCommand(c.vladHome, c.platform), pushGuardVariants(c.vladHome)); // worktree kökünde yol gömülmez (hooks part ile aynı kural)
       if (wantDirs && kb) d.permissions.additionalDirectories = [...new Set([...(d.permissions.additionalDirectories ?? []), kb])];
       return d;
     });
