@@ -1,5 +1,12 @@
 import type { Command } from "commander";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { brainRepoPath, gateMachineOf } from "../../machines/remote.js";
 import { join } from "node:path";
+import { gateWaiting, gateWaitingText } from "../../tasks/gate-wait.js";
+import { kbPaths } from "../../kb/home.js";
+import { readDoc } from "../../kb/index.js";
+import type { ProjectCard } from "../../kb/index.js";
 import type { RemoteStallPlan } from "../../tasks/liveness.js";
 import { lintAgeNote, refreshLintCacheIfStale } from "../../audit/lint-cache.js";
 import { workerState } from "../../agent/forward.js";
@@ -7,7 +14,7 @@ import { addressWarning } from "../../agent/addr-check.js";
 import { selfName } from "../../fleet/state.js";
 import { loadConfig } from "../../kb/index.js";
 import { staleSummaryText, undigestedNote } from "../../projects/status.js";
-import { statusSummary } from "../../tasks/index.js";
+import { listTasks, statusSummary } from "../../tasks/index.js";
 import { diskWarning, type DiskWarning } from "../../tasks/cleanup-merged.js";
 import { emulatorWarning, type EmulatorWarning } from "../../tasks/emulators.js";
 import type { Kit } from "../kit.js";
@@ -22,6 +29,37 @@ function agentAddressNote(): string | null {
     const cfg = loadConfig();
     return cfg.machines ? addressWarning(cfg, selfName()) : null;
   } catch { return null; }
+}
+
+/** K6: son kapıda bekleyen makine gate'leri (yalnız --summary metni; JSON şekli değişmez). Ağ yok; okunamazsa sessizce boş. */
+function gateWaitNote(): string {
+  try {
+    const cards = new Map<string, string[]>();
+    const machinesOf = (slug: string): string[] => {
+      if (!cards.has(slug)) {
+        const f = join(kbPaths().projects, `${slug}.md`);
+        cards.set(slug, existsSync(f) ? readDoc<ProjectCard>(f).data.machines ?? [] : []);
+      }
+      return cards.get(slug)!;
+    };
+    const cfg = loadConfig();
+    const tasks = listTasks({ state: ["awaiting_approval"] }).filter((t) => t.data.kind === "pipeline" && !t.data.parent);
+    const byId = new Map(tasks.map((t) => [t.data.id, t]));
+    let self: string | null = null;
+    try { self = selfName(); } catch { /* kimlik belirsiz: pin yoksa not basılmaz */ }
+    const pin = (id: string): string | null => (cfg.machines ? gateMachineOf(byId.get(id)!, cfg) : null);
+    const waiting = tasks.map((t) => ({ id: t.data.id, project: t.data.project, parent: t.data.parent ?? null, state: t.data.state, kind: t.data.kind, body: t.body }));
+    return gateWaitingText(gateWaiting(waiting, {
+      machinesOf,
+      ranOn: (t) => pin(t.id) ?? self, // close.ts: gate'i koşan makine = uzak pin ?? self
+      headOf: (t) => { // gate'lenecek commit: çatı dalının yerel head'i; uzak pinli çatıda yerel dal bayat olabilir → bağlama yok
+        if (pin(t.id)) return null;
+        const r = spawnSync("git", ["-C", brainRepoPath(t.project, cfg), "rev-parse", "--verify", "-q", `refs/heads/vlad/${t.id}`], { encoding: "utf8", timeout: 5_000 });
+        const sha = (r.stdout ?? "").trim();
+        return r.status === 0 && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+      },
+    }));
+  } catch { return ""; }
 }
 
 /** F-vlad-375: low free disk on the worktree volume; a failing probe must never take status (or the SessionStart hook) down. The hook only reads the free space (no git scan). */
@@ -58,9 +96,11 @@ export function registerStatus(program: Command, k: Kit): void {
       const approverWarn = approverServiceWarning(); // F-vlad-355: servis sessizce kalkarsa SessionStart'ta görünür
       const addrWarn = agentAddressNote(); // F-vlad-368
       // "rapor" covers inbox records and closing reports of done tasks that /digest has not processed
+      const gateWait = s.counts.awaiting_approval ? gateWaitNote() : "";
       const line =
         `İşlenmemiş ${s.inbox + s.undigested} rapor, ${s.active.length} aktif görev ` +
         `(${s.counts.awaiting_approval} onay bekliyor, ${s.counts.stalled} takıldı, ${s.counts.blocked} soru soruyor, ${s.failed.length} hatalı)` +
+        (gateWait ? `, ${gateWait}` : "") +
         (s.undigested ? `, ${undigestedNote(s.undigested, s.oldestUndigested)}` : "") +
         (s.staleSummaries.length ? `, ${s.staleSummaries.length} bayat/eksik proje özeti: ${staleSummaryText(s.staleSummaries)}` : "") +
         (s.pendingDigest ? `, ${s.pendingDigest} onay bekleyen digest maddesi` : "") +
