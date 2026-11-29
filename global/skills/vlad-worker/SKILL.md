@@ -73,6 +73,8 @@ Ardından **bildirim gönder** (adım 7; gönder, olmazsa logla) ve cevabı bekl
 
 **Boşta bekleme:** uzun bekleme (CI, kullanıcı cevabı) için oturumu tüketme, yoklama döngüsü kurma. Bellek/oturum uyarısı ya da ~20 dk sessizlikte bekleyişi bırak, `vlad task log <id> "bekliyor: <ne>"` yaz ve raporla ya da `vlad task ask` ile sor. "İzliyorum" diyerek turu bitirme.
 
+**Kullanım limiti:** limite takılırsan ve sıfırlanma saati iletide görünüyorsa durmadan önce `vlad task log <id> "limit: <saat>'e kadar"` yaz (WIP commit'i unutma); VLAD bu satırdan saati okuyup seni sıfırlanınca dürter.
+
 **CI (`autonomy: pr`; eski `ci-triage` skill'i, S7 T20261125-46):** yetki, izleme komutları (`gh run watch <run-id> --exit-status --interval 60`; 4+ paralel çalışanda `--interval 90`) ve tur kuralı launch prompt'undaki "Yetki (autonomy pr)" bloğundadır (`src/tasks/blocks.ts`). Ek: `gh run watch` bitince **aynı turda** devam et (yeşil → rapor + bildirim; kırmızı → `gh run view <run-id> --log-failed` ile sınıfla: kendi değişikliğin / entegrasyondan gelen / ortam / Linux farkı / bayat kayıt dosyası). Aynı hata imzası ikinci kez kırmızıysa `vlad task ask <id> "CI: <neden>, 2. tur"`; entegrasyondan gelen kırmızıyı düzeltme, `### Açık noktalar`'a yaz. **Linux farkı ön denetimi** (push'tan önce): betikler `100755` mi (`git ls-files -s`), kayıt dosyaları üretici betikle aynı mı, lint temiz mi, yol büyük/küçük harf ve ayırıcıları Linux'ta çalışır mı.
 
 **visual-proof:** görünür bir değişiklik (UI, oyun sahnesi, çıktı biçimi) yaptıysan rapordan önce önce/sonra kanıtını aynı senaryoyla üret (ekran görüntüsü ya da kare yolu), raporun `### Test sonuçları`'nda ver; görüntüyü commit'leme. Üretemiyorsan "öz-kontrol yapılamadı" yaz.

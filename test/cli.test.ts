@@ -184,6 +184,34 @@ describe("vlad cli", { timeout: 30_000 }, () => {
     expect(JSON.parse(vlad(["task", "list", "--undigested", "--json"]).out).tasks).toEqual([]);
     expect(vlad(["status", "--summary"]).out).toContain("İşlenmemiş 0 rapor");
   });
+  it("status --summary names machine gates still missing at the final gate; the status --json shape is unchanged", () => {
+    const id = mkTask();
+    const card = join(home, "card2.md");
+    writeFileSync(card, `---
+slug: alpha
+name: Alpha
+path: ${JSON.stringify(home)}
+stack: [ts]
+status: active
+autonomy: commit
+machines: [mac, windows]
+last_activity: null
+last_scanned: null
+---
+
+## Özet
+x
+`);
+    expect(vlad(["project", "write", "alpha", "--file", card, "--json"]).code).toBe(0);
+    const f = join(home, "kb", "tasks", readdirSync(join(home, "kb", "tasks")).find((n) => n.startsWith(id))!);
+    writeFileSync(f, readFileSync(f, "utf8").replace(/^state: queued\r?$/m, "state: awaiting_approval"));
+    const env = { VLAD_MACHINE: "mac" };
+    const before = JSON.parse(vlad(["status", "--json", "--no-mark"], undefined, env).out);
+    expect(vlad(["status", "--summary"], undefined, env).out.trim()).toContain("1 onay bekliyor, 0 takıldı, 0 soru soruyor, 0 hatalı), 1 görev windows gate'i bekliyor");
+    expect(Object.keys(before)).not.toContain("gateWaiting");
+    writeFileSync(f, readFileSync(f, "utf8").replace(/^## İlerleme\r?\n/m, "## İlerleme\n- 2026-11-29T10:00 Gate windows: yeşil abcdef1\n"));
+    expect(vlad(["status", "--summary"], undefined, env).out).not.toContain("gate'i bekliyor");
+  });
   it("role list --json lists roles and warnings; text lists slug kind title", () => {
     mkdirSync(join(home, "roles"));
     writeFileSync(join(home, "roles", "tester.md"), "---\nslug: tester\ntitle: Senior Tester\nkind: executor\nsummary: s\n---\n");
