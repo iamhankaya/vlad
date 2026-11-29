@@ -154,7 +154,7 @@ Yetki, entegrasyon, CI tur kuralı ve gerçek kaynak koruması launch prompt'una
 
 Önce bildirim kanalını hazırla: `ListAgents` çalıştır, ilk satırdaki `This session is <ad>` adını al ve `vlad session register <ad>` çalıştır (açılışta yapıldıysa da tekrar etmek zararsızdır). Böylece çalışan bitince sana `SendMessage` atabilir.
 
-**Boşta aboneliği:** her launch'tan ve her çalışana `SendMessage` ile uyandırmadan sonra o çalışan için `notify_when_idle: true` aboneliği kur. Idle bildirimi gelince görev dosyasını oku (`vlad task list --json`); durum değişmemişse (hâlâ `running`, yeni `## İlerleme` yok) çalışanı `SendMessage` ile dürt ("görev dosyasına bak, sonraki adıma geç"); `blocked`/`awaiting_approval` ise `/status`.
+**Boşta aboneliği:** her launch'tan ve her çalışana `SendMessage` ile uyandırmadan sonra o çalışan için `notify_when_idle: true` aboneliği kur. Idle bildirimi gelince görev dosyasını oku (`vlad task list --json`); durum değişmemişse (hâlâ `running`, yeni `## İlerleme` yok) çalışanı `SendMessage` ile dürt ("görev dosyasına bak, sonraki adıma geç"; mesaj ulaşmıyorsa `vlad task nudge <id> "<metin>"` pencereye doğrudan yazar); `blocked`/`awaiting_approval` ise `/status`.
 
 Sonra çalışanı başlat. Mac beyinde komutu Bash aracıyla çalıştır (pencere tmux/terminalde açılır). Yalnız Windows beyinde **PowerShell aracıyla** çalıştır: pencere WMI (`Win32_Process.Create`) ile açılır ve Bash aracından çalıştırılınca başarısız olur (kod 8):
 
