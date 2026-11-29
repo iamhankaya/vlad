@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { consoleTimeoutMs } from "../commands/accessors.js";
 import { HUNTER_INSTALL_BUDGET_MS } from "../history/launchd.js";
-import { opOfArgv } from "./request.js";
+import { execArgvFor, opOfArgv } from "./request.js";
 import { LIMITS, type Ctx } from "./types.js";
 
 /**
@@ -50,7 +50,7 @@ export function createExecutor(opts: ExecOpts = {}): Executor {
         };
         let timedOut = false, aborted = false, settled = false;
         const timers: NodeJS.Timeout[] = [];
-        const child = spawn(process.execPath, [ctx.cli, ...argv], { env, detached: true, stdio: ["ignore", "pipe", "pipe"], ...(existsSync(ctx.home) ? { cwd: ctx.home } : {}) });
+        const child = spawn(process.execPath, [ctx.cli, ...execArgvFor(argv)], { env, detached: true, stdio: ["ignore", "pipe", "pipe"], ...(existsSync(ctx.home) ? { cwd: ctx.home } : {}) });
         const killGroup = (sig: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* grup yok */ } };
         const stop = () => { killGroup("SIGTERM"); timers.push(setTimeout(() => killGroup("SIGKILL"), graceMs)); };
         const onAbort = () => { aborted = true; stop(); };

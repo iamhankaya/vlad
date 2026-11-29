@@ -56,6 +56,19 @@ const PROJECT_LIST = /^\w[\w.-]*(,\w[\w.-]*)*$/; // `.`/`..`/noktayla başlayan 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 const UNINSTALL_PARTS = ["hooks", "global-skills", "config"];
+/**
+ * `setup --only <parça>` uzaktan izinli parçalar (AÇIK liste; yeni parça yalnız aynı güvenlik değerlendirmesi + gerekçeyle eklenir, docs/uzaktan-onay.md).
+ * permissions: settings.json'a VLAD'ın kanonik push-guard/mode-guard kancasını (yalnız ekler/yeniler, mevcut girdiyi kaldırmaz) + çalışan push/CI allow/deny kalıplarını yazar;
+ * uzaktan istek kancayı kaldıramaz/zayıflatamaz çünkü yazılan komut `vlad setup`'ın ürettiği tek kanonik komuttur (mergePushGuard) ve argv'den hiçbir değer taşınmaz.
+ */
+const ONLY_PARTS = ["permissions"];
+/** Onaylanan `setup --only permissions` için yürütmede eklenen SABİT cevap/onay (istemci yazamaz; digest yalnız onaylanan argv'yi bağlar, ekleme yürütmede deterministik). */
+const ONLY_EXEC_EXTRA: Readonly<Record<string, readonly string[]>> = { permissions: ["--answers", '{"perms":true}', "--confirm", "permissions-write"] };
+/** Alt sürece verilecek argv: yalnız tam `setup --only <izinli parça>` biçimi sabit cevap + onayla genişler (CLI etkileşimsiz `--answers` ister); diğer her argv aynen. */
+export function execArgvFor(argv: readonly string[]): string[] {
+  const extra = argv.length === 3 && argv[0] === "setup" && argv[1] === "--only" ? ONLY_EXEC_EXTRA[argv[2]!] : undefined;
+  return extra && ONLY_PARTS.includes(argv[2]!) ? [...argv, ...extra] : [...argv];
+}
 
 type FlagSpec = { value: false } | { value: true; ok: (v: string) => boolean; empty?: boolean };
 const bool: FlagSpec = { value: false };
@@ -95,6 +108,9 @@ function checkSetup(argv: string[]): Bad | null {
   const up = rest.includes("--upgrade"), un = rest.includes("--uninstall");
   if (up && un) return { reason: "conflicting", detail: "--upgrade ve --uninstall birlikte olamaz" };
   if (!up && !un) {
+    if (rest[0] === "--only" && ONLY_PARTS.includes(rest[1] ?? "")) {
+      return rest.length === 2 ? null : { reason: "bad_flag", detail: "setup --only tek parça alır, ek bayrak/argüman yok" };
+    }
     return rest.length === 0 || ["--yes", "--only", "--confirm"].includes(rest[0]!)
       ? { reason: "setup_answers_unsupported", detail: "düz setup uzaktan desteklenmez (yalnız --upgrade / --uninstall <parça>)" }
       : { reason: "bad_flag", detail: "setup yalnız --upgrade ya da --uninstall <parça>" };
@@ -184,6 +200,9 @@ const MAX_ACTION_BYTES = 700;
 /** Eylem satırları: `İşlem: vlad <op ve pozisyonel>` + bayrak başına ayrı satır (kırpma yok; yalnız --note değeri alıntılı; değer ≤ NOTE_MAX_BYTES olduğundan kesilmez). Setup: yapılandırılmış etki özeti + `--yes` satırı. */
 function actionLines(op: string, a: string[]): string[] {
   if (op === "setup" && a.includes("--uninstall")) return [`Geri alma: ${flagValue(a, "--uninstall") ?? "?"}`, "Dış etki: yok"];
+  if (op === "setup" && a.includes("--only")) {
+    return [`Parça: ${flagValue(a, "--only") ?? "?"}`, "Yazılır: ~/.claude/settings.json PreToolUse push-guard/mode-guard kancası (kanonik, yalnız eklenir/yenilenir) + çalışan push/CI izin kalıpları", "Dış etki: yok"];
+  }
   if (op === "setup") {
     const confirm = flagValue(a, "--confirm");
     return ["Yükseltme: cli, global-skills, hooks", "Kapsam: cli + global skill'ler + hooks (parça seçilemez)", `Dış etki: ${confirm ? confirm.split(",").join(", ") : "yok"}`,
