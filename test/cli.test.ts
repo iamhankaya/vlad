@@ -206,6 +206,9 @@ x
     const f = join(home, "kb", "tasks", readdirSync(join(home, "kb", "tasks")).find((n) => n.startsWith(id))!);
     writeFileSync(f, readFileSync(f, "utf8").replace(/^state: queued\r?$/m, "state: awaiting_approval"));
     const env = { VLAD_MACHINE: "mac" };
+    // a single (non-pipeline) task is never stopped by `task close` on a missing machine gate: not counted
+    expect(vlad(["status", "--summary"], undefined, env).out).not.toContain("gate'i bekliyor");
+    writeFileSync(f, readFileSync(f, "utf8").replace(/^kind: dev\r?$/m, "kind: pipeline"));
     const before = JSON.parse(vlad(["status", "--json", "--no-mark"], undefined, env).out);
     expect(vlad(["status", "--summary"], undefined, env).out.trim()).toContain("1 onay bekliyor, 0 takıldı, 0 soru soruyor, 0 hatalı), 1 görev windows gate'i bekliyor");
     expect(Object.keys(before)).not.toContain("gateWaiting");

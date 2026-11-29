@@ -1,5 +1,7 @@
 import type { Command } from "commander";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { brainRepoPath, gateMachineOf } from "../../machines/remote.js";
 import { join } from "node:path";
 import { gateWaiting, gateWaitingText } from "../../tasks/gate-wait.js";
 import { kbPaths } from "../../kb/home.js";
@@ -40,10 +42,23 @@ function gateWaitNote(): string {
       }
       return cards.get(slug)!;
     };
-    const waiting = listTasks({ state: ["awaiting_approval"] }).map((t) => ({ id: t.data.id, project: t.data.project, parent: t.data.parent ?? null, state: t.data.state, kind: t.data.kind, body: t.body }));
+    const cfg = loadConfig();
+    const tasks = listTasks({ state: ["awaiting_approval"] }).filter((t) => t.data.kind === "pipeline" && !t.data.parent);
+    const byId = new Map(tasks.map((t) => [t.data.id, t]));
     let self: string | null = null;
-    try { self = selfName(); } catch { /* kimlik belirsiz: her makine eksik sayılır */ }
-    return gateWaitingText(gateWaiting(waiting, machinesOf, self));
+    try { self = selfName(); } catch { /* kimlik belirsiz: pin yoksa not basılmaz */ }
+    const pin = (id: string): string | null => (cfg.machines ? gateMachineOf(byId.get(id)!, cfg) : null);
+    const waiting = tasks.map((t) => ({ id: t.data.id, project: t.data.project, parent: t.data.parent ?? null, state: t.data.state, kind: t.data.kind, body: t.body }));
+    return gateWaitingText(gateWaiting(waiting, {
+      machinesOf,
+      ranOn: (t) => pin(t.id) ?? self, // close.ts: gate'i koşan makine = uzak pin ?? self
+      headOf: (t) => { // gate'lenecek commit: çatı dalının yerel head'i; uzak pinli çatıda yerel dal bayat olabilir → bağlama yok
+        if (pin(t.id)) return null;
+        const r = spawnSync("git", ["-C", brainRepoPath(t.project, cfg), "rev-parse", "--verify", "-q", `refs/heads/vlad/${t.id}`], { encoding: "utf8", timeout: 5_000 });
+        const sha = (r.stdout ?? "").trim();
+        return r.status === 0 && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+      },
+    }));
   } catch { return ""; }
 }
 
