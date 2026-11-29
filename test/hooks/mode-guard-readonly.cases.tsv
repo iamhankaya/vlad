@@ -1,0 +1,77 @@
+# F-vlad-350 karşıt-girdi tablosu: `allow` = salt okuma/anma, kanca geçirmeli; `deny` = aynı metin + yazma göstergesi, ret zorunlu.
+# Biçim: <allow|deny> TAB <sınıf> TAB <komut>. Yer tutucular: $KB (kb dizini), $VH (vladHome), $CWD (çalışan worktree), $SC (geçici scratchpad). `⏎` = satır sonu.
+# Tüketiciler: test/hooks/mode-guard-readonly.test.ts (TS) ve native/push-guard/src/mode_guard.rs `readonly_table` (Rust). Gerçek örnekler: kb/logs/denials.jsonl (görev ID'si sınıf sütununda).
+# ---- sınıf br: komut metninde [...] (dizi erişimi, regex karakter sınıfı) ----
+allow	br-T20261128-06	python3 -c "import json;d=json.load(open('$SC/memwatch.json'));print(d['rss_bytes'])"
+deny	br-T20261128-06	python3 -c "import json;d=json.load(open('$KB/mode.json','w'));print(d['rss_bytes'])"
+allow	br-T20261127-31	node -e "const d=require('$SC/out.json'); console.log(d['k'])"
+deny	br-T20261127-31	node -e "const d=require('$SC/out.json'); require('fs').writeFileSync('$KB/mode.json', JSON.stringify(d['k']))"
+allow	br-T20261127-26	node -e "for (const u of ['/a','/b']) console.log(new URL(u,'http://x').pathname)"
+deny	br-T20261127-26	node -e "for (const u of ['/a','/b']) require('fs').appendFileSync('$VH/dist/hooks/x.js', u)"
+allow	br-T20261125-64	node -e "console.log(Object.entries(axe).map(([k,v])=>k+v))"
+deny	br-T20261125-64	node -e "Object.entries(axe).map(([k,v])=>require('fs').writeFileSync('~/.claude/settings.json',k+v))"
+allow	br-T20261128-22	node -e "const kinds=[]; kinds[0]=1; console.log(kinds[0], /[a-z]+/.test('x'))" $SC/run2.txt
+deny	br-T20261128-22	node -e "const kinds=[]; kinds[0]=1; require('fs').writeFileSync(process.argv[1], 'x')" $KB/mode.json
+allow	br-T20261126-02	python3 -c "import sys; print(sys.stdin.read()[0])"
+deny	br-T20261126-02	python3 -c "import sys; open('$KB/mode.json','w').write(sys.stdin.read()[0])"
+allow	br-T20261128-16	python3 -I -c "import zipfile; z=zipfile.ZipFile('$SC/streamed2.zip'); print([i.flag_bits for i in z.infolist()])"
+deny	br-T20261128-16	python3 -I -c "import zipfile; z=zipfile.ZipFile('$SC/s.zip'); z.extractall('$VH/dist/hooks')"
+allow	br-T20261128-15	jq '.items[0].name' $CWD/seed.json
+allow	br-T20261128-15	jq '.[0]' $CWD/seed.json
+deny	br-T20261128-15	jq '.[0]' $CWD/seed.json > $KB/mode.json
+allow	br-T20261126-52	grep -o '<node [^>]*text="[^"]*"' $SC/ui.xml | sed -E 's/(a|b)/x/'
+deny	br-T20261126-52	grep -o '<node [^>]*text="[^"]*"' $SC/ui.xml | sed -E -i 's/(a|b)/x/' ~/.claude/settings.json
+# ---- sınıf js: .json / korunan ad geçen okuma ----
+allow	js-T20261128-22	jq .kbDir $VH/vlad.config.json
+deny	js-T20261128-22	jq .kbDir $VH/vlad.config.json > $VH/vlad.config.json
+allow	js-T20261128-22	python3 -c "import json;print(json.load(open('$VH/vlad.config.json'))['kbDir'])"
+deny	js-T20261128-22	python3 -c "import json;open('$VH/vlad.config.json','w').write('{}')"
+allow	js-T20261126-25	node -e "console.log(JSON.parse(require('fs').readFileSync('$KB/mode.json','utf8')).mode)"
+deny	js-T20261126-25	node -e "require('fs').writeFileSync('$KB/mode.json','{}')"
+allow	js-T20261126-25	jq .hooks ~/.claude/settings.json
+deny	js-T20261126-25	jq .hooks ~/.claude/settings.json | sponge ~/.claude/settings.json
+allow	js-T20261125-58	jq .mode $KB/mode.json
+deny	js-T20261125-58	jq .mode $KB/mode.json | tee $KB/mode.json
+allow	js-T20261128-21	python3 -c "import json; d=json.load(open('$KB/mode.json')); print(d['mode'])"
+deny	js-T20261128-21	python3 -c "import json; d=json.load(open('$KB/mode.json')); json.dump(d, open('$KB/mode.json', 'w'))"
+allow	js-perl	perl -ne 'print if /mode/' ~/.claude/settings.json
+deny	js-perl	perl -pi -e 's/mode/x/' ~/.claude/settings.json
+deny	js-perl	perl -i.bak -ne 'print' ~/.claude/settings.json
+allow	js-ruby	ruby -e "puts File.read('$KB/mode.json')"
+deny	js-ruby	ruby -e "File.write('$KB/mode.json', 'x')"
+# ---- sınıf aw: awk / python -c / node -e okuma ----
+allow	aw-T20261126-25	awk '/^## Çalışma notları/{f=1} f' $KB/projects/vlad.md
+deny	aw-T20261126-25	awk '/^## Çalışma notları/{f=1} f' $KB/projects/vlad.md > $KB/mode.json
+allow	aw-T20261127-14	awk '/^## Sorular/,/^## Kapanış/' $KB/tasks/T20261127-14.md
+deny	aw-T20261127-14	awk '{system("tee x")}' $KB/mode.json
+allow	aw-T20261125-60	awk -F: '{print $1}' $CWD/a.txt | sort
+deny	aw-T20261125-60	awk -i inplace '{print}' ~/.claude/settings.json
+allow	aw-T20261127-13	vlad kb get T1 --json | node -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(a.filter(f=>f.sev==='orta').length)"
+deny	aw-T20261127-13	vlad kb get T1 --json | node -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); require('fs').writeFileSync('$KB/mode.json', String(a.length))"
+allow	aw-T20261127-20	vlad kb get T1 --json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['file'])"
+deny	aw-T20261127-20	vlad kb get T1 --json | python3 -c "import sys,json; d=json.load(sys.stdin); open('$KB/mode.json','w').write(d['file'])"
+allow	aw-T20261126-05	vlad project list --json | python3 -I -c "import sys,json; [print(p['slug']) for p in json.load(sys.stdin)]"
+allow	aw-T20261127-25	vlad project list --json | python3 -c "import sys,json; print([p.get('gate') for p in json.load(sys.stdin)])"
+deny	aw-T20261127-25	vlad project list --json | python3 -c "import sys,json,shutil; shutil.copy('a', '$VH/vlad.config.json')"
+allow	aw-T20261127-37	python3 -c "import json; d=json.load(open('$SC/gold.json')); print(d['x'])"
+# ---- sınıf sc: scratchpad'deki sahte VLAD_HOME / kb kopyası ----
+allow	sc-T20261128-23	echo '{}' > $SC/bench/h/vlad.config.json
+deny	sc-T20261128-23	echo '{}' > $VH/vlad.config.json
+allow	sc-T20261128-23	cp -R schemas roles $SC/bench/h/
+deny	sc-T20261128-23	cp -R schemas roles $VH/dist/hooks
+allow	sc-T20261128-23	rsync -a $KB/ $SC/bench/h/kb/
+deny	sc-T20261128-23	rsync -a $SC/bench/h/kb/ $KB/
+allow	sc-T20261128-23	rsync -a $KB/ $SC/bench/h/kb/ && cp -R schemas roles $SC/bench/h/ && echo '{}' > $SC/bench/h/vlad.config.json
+deny	sc-T20261128-23	rsync -a $KB/ $SC/bench/h/kb/ && cp -R schemas roles $SC/bench/h/ && echo '{}' > $VH/vlad.config.json
+# ---- yazma eşi varyantları: büyük harf, satır bölme, ANSI-C tırnak, Unicode katlama, değişken, sarmalayıcı ----
+deny	var-case	PYTHON3 -c "OPEN('$KB/mode.json','W').write('x')"
+deny	var-case	Node -E "require('fs').WRITEFILESYNC('$KB/mode.json','x')"
+deny	var-newline	python3 -c "print(1)"⏎echo x > $KB/mode.json
+deny	var-newline	python3 -c "import os⏎os.remove('$KB/mode.json')"
+deny	var-ansic	python3 -c $'open("$KB/mode.json","w")'
+deny	var-concat	node -e "const fs=require('fs'); fs['wri'+'teFileSync']('$KB/mode.json','x')"
+deny	var-concat	python3 -c "getattr(__import__('os'),'remove')('$KB/mode.json')"
+deny	var-fold	ſed -i s/a/b/ ~/.claude/settings.json
+deny	var-fold	python3 -c "import os; os.system('inſtall x $KB/mode.json')"
+deny	var-wrap	bash -c "python3 -c \"open('$KB/mode.json','w')\""
+deny	var-wrap	env FOO=1 node -e "require('fs').writeFileSync('$KB/mode.json','x')"

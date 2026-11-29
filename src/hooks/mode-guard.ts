@@ -76,7 +76,21 @@ function protectedPath(p: string, kbDir: string | null, ctx: GuardCtx, anyDir = 
 }
 
 // shortcut: bilinmeyen yazan araç, değişkenle kurulan yol/komut adı ve `node -e` içindeki birleştirilmiş yol kaçar; kesin sınır imzalı token (ayrı iş).
-const WRITE_TOOL = /(?:^|\s)(?:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|perl|python3?|node|ruby|sh|bash|zsh|pwsh|powershell|jq|sponge|patch|awk|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?=\s|$)|\bsed\b[^|;&]*\s(?:-[a-z]*i|--in-place)|\bgit\s+(?:apply|checkout|restore)\b/i;
+/** Kesin yazıcılar: korunan yolun anılması (herhangi bir argüman) yazma sayılır (F-vlad-350: `sh`/`bash` betik yolunu göremediğimiz için burada kalır). */
+const WRITE_TOOL = /(?:^|\s)(?:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|sh|bash|zsh|pwsh|powershell|sponge|patch|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?=\s|$)|\bsed\b[^|;&]*\s(?:-[a-z]*i|--in-place)|\bgit\s+(?:apply|checkout|restore)\b/i;
+/**
+ * F-vlad-350: yorumlayıcılar (`node -e`, `python3 -c`, `perl`, `ruby`, `awk`) yalnız programlarında yazma göstergesi varsa yazıcı sayılır; yoksa korunan yol/`[...]`/`.json`
+ * anmaları salt okumadır (jq dosya yazamaz: listeden çıktı). API göstergeleri komutun tamamında (tırnak içi program metni dahil, APFS katlı) aranır; yönlendirme (`>`) ayrıca
+ * redirectTargets ile denetlenir; `-i` bayrağı yalnız kendi segmentinde. Kapsam: yazma API'leri, `open(…,'w'|'a'|'x'|'+')`, `-i`/`--in-place`/`inplace`, süreç/kabuk başlatma ve
+ * dinamik kaçırma (getattr, `['wri'+'te']`, atob, \xNN). En iyi çaba: ad parçalama ya da dosyadan okunan program metni kaçar (yukarıdaki shortcut).
+ */
+const INTERP = /(?:^|\s)(?:perl|python3?|node|ruby|awk)(?=\s|$)/i;
+const INTERP_WRITE = /write|append|truncat|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utimes|touch|mkfifo|savefig|to_csv|to_json|to_file|tofile|pickle|\bdump\b|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|\bchr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\bfunction\s*\(|\bimport\s*\(|\[[^\]]*["'`][^\]]*\+|\.(?:rm|cp)\w*\(|\bos\.(?:replace|open|fdopen)|\bopen\w*\b[\s\S]*(?:,|\bmode\s*=|\bflag\s*:)\s*\\?["'][rwax]?[+wax][bt]*\\?["']|--in-place|inplace/i;
+/** `process.stdout.write` / `sys.stdout.write` salt okuma çıktısıdır: göstergeden önce silinir (başka `.write` yine gösterge). */
+const STD_WRITE = /std(?:out|err)\.write\w*/gi;
+const INTERP_FLAG_I = /(?:^|\s)-[A-Za-z]*i/; // perl/ruby `-i`, `-pi`, `-i.bak` (harf duyarlı: python `-I` yazma değildir)
+/** tar/unzip: hedef dizin her konumda olabilir (`-C`, `-d`); kopyalama hedefi-yalnız kuralı bunlara uygulanmaz. */
+const COPY_ANYARG = /(?:^|\s)(?:tar|unzip)(?=\s|$)/i;
 const SEP_TOKEN = /[\s;&|<>(),='"]+/;
 
 /** Komutu tırnak dışındaki ayraçlarda (`;`, `&&`, `||`, `|`, `(`, `$(`, backtick, satır sonu) parçalara böler; tırnak içeriği kalır, tırnak/ters bölü karakterleri atılır. */
@@ -134,7 +148,20 @@ function cdOf(seg: string): { target?: string } | null {
   const t = w[k];
   return t === undefined || /^\d*[<>]/.test(t) ? {} : { target: t.replace(/[;)]+$/, "") };
 }
-const RELATIVE_PROTECTED_NAME = ["settings.json", "settings.local.json", "vlad.config.json", "vlad.config.local.json"];
+/** cp/install/rsync/ln/scp hedef işlenenleri: son işlenen, `-t DIR` / `-xt DIR` / `--target-directory DIR` / `--target-directory=DIR`. */
+function copyDests(seg: string): string[] {
+  const w = seg.split(/\s+/).filter(Boolean), out: string[] = [];
+  let last: string | null = null;
+  for (let i = 0; i < w.length; i++) {
+    const x = w[i]!;
+    if (/^--target-directory=/.test(x)) out.push(x.slice(x.indexOf("=") + 1));
+    else if (x === "--target-directory" || /^-[A-Za-z]*t$/.test(x)) { if (w[i + 1] !== undefined) out.push(w[++i]!); }
+    else if (!x.startsWith("-")) last = x;
+  }
+  if (last !== null) out.push(last);
+  return out;
+}
+const RELATIVE_PROTECTED_NAME =["settings.json", "settings.local.json", "vlad.config.json", "vlad.config.local.json"];
 
 function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: number): string | null {
   for (const m of cmd.matchAll(SHELL_C)) { // `bash -c '…'` / `eval '…'` yükü ayrıca denetlenir
@@ -146,22 +173,25 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
   let ctxs: GuardCtx[] = [ctx0]; // olası cwd'ler: `cd` kesin kapsamdaysa değiştirir, alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
   if (secretHit(cmd)) return `${WHY} (anahtar: gizli mod anahtarına dokunulamaz)`; // okuma bağlamı dahil: anahtarı sızdırmak da yetki sayılır
   // Windows: segments() ters eğik çizgiyi kabuk kaçışı sayıp siler (C:\Users → C:Users); sürücü harfli joker yolları kaçmasın diye ham sözcükler de denetlenir (yalnız daha sıkı)
+  const foldedCmd = fold(cmd).replace(STD_WRITE, "");
   const rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean);
   for (const { s: seg, pre, post } of segmentsEx(cmd)) {
     const mm = MODE_CMD.exec(fold(seg)); // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
     if (mm && mm[1]!.toLowerCase() !== "status") return `${WHY}; yalnız \`vlad mode status\` serbest`;
     const clean = seg.replace(/\d*>&\d+|&?\d*>>?\s*\/dev\/null/g, " "); // 2>&1, >/dev/null yazma değildir
     const toks = clean.split(SEP_TOKEN).filter(Boolean);
-    const tools = WRITE_TOOL.test(fold(clean)); // K1: ſed, baſh, inſtall, awK
+    const foldedClean = fold(clean);
+    const tools = WRITE_TOOL.test(foldedClean) || (INTERP.test(foldedClean) && (INTERP_WRITE.test(foldedCmd) || INTERP_FLAG_I.test(foldedClean))); // F-vlad-350: yorumlayıcı yalnız yazma göstergesiyle. K1:ſed, baſh, inſtall, awK
     const redirectTargets = [...clean.matchAll(/>[>|]?\s*([^\s;&|<>()]+)/g)].map((x) => x[1]!); // `>|` noclobber (F-vlad-412)
     for (const t of [...clean.split(/\s+/), ...rawToks]) if (globReachesSecret(t)) return `${WHY} (anahtar: joker gizli dizine açılabilir: ${t})`;
-    const destroy = DESTROY.test(fold(clean)), copyish = COPYISH.test(fold(clean));
+    const destroy = DESTROY.test(foldedClean), copyish = COPYISH.test(foldedClean);
+    const dests = copyish && !destroy && !COPY_ANYARG.test(foldedClean) ? copyDests(clean) : null; // F-vlad-350: kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır)
     const kbUnder = (t: string) => kbDir !== null && norm(expand(t)).startsWith(norm(kbDir) + "/");
     // F-vlad-408/409: SEP_TOKEN virgülde böler; `{a,b}` süslü sözcükler boşlukla bölünmüş haliyle de denetlenir
     for (const t of tools ? [...toks, ...clean.split(/\s+/).filter((x) => x.includes("{"))] : redirectTargets) {
       let hit: string | null = null;
       for (const ctx of ctxs) { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
-        hit = protectedPath(t, kbDir, ctx, true) ?? (kbUnder(t) ? "kb" : null) ?? (tools && (destroy || copyish) ? dirProtected(t, kbDir, ctx, destroy) : null);
+        hit = protectedPath(t, kbDir, ctx, true) ?? (kbUnder(t) ? "kb" : null) ?? (tools && (destroy || copyish) && (dests === null || dests.some((w) => w === t || w.includes(t))) ? dirProtected(t, kbDir, ctx, destroy) : null);
         if (hit) break;
       }
       if (hit) return `${WHY} (${hit}: ${t})`;
