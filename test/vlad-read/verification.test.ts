@@ -6,11 +6,11 @@
 // geçti" diye kırılır, o zaman `it.fails` → `it` yapılır. Gate'te ikili yoksa (temiz worktree) blok atlanır; önce
 // `node scripts/build-native.mjs vlad-read`.
 // Gerçek kaynak koruması: her dünya realpath'i doğrulanmış mkdtemp kökünde; HOME oraya çevrilir; yalnız o kök silinir.
-import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { spawnGuarded as spawnSync } from "../support/spawn-vlad.js"; // F-vlad-258: timeout + maxBuffer korumalı
 
 const root = join(import.meta.dirname, "..", "..");
 const CLI = join(root, "dist", "cli.js");
