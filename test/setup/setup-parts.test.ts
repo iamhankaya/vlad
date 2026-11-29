@@ -1,7 +1,7 @@
 // vlad setup parça/orkestrasyon testleri (T20261110-05). Her test geçici HOME/claudeDir/vladHome kullanır; gerçek ~/.claude ve kb'ye dokunulmaz.
 // Gerçek gh/launchctl/schtasks/git-clone yok: komut yürütücü sahte (setRunner).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -349,27 +349,78 @@ describe("güvenlik kararları (değişiklik turu)", () => {
   });
   describe("T20261129-09: Rust dist/hooks/push-guard ikilisi varsa kanca onu yazar, yoksa TS yedeği", () => {
     const cmds = () => jr(settings()).hooks.PreToolUse.flatMap((e: any) => e.hooks).map((x: any) => x.command as string);
-    const bin = () => join(vladHome, "dist", "hooks", process.platform === "win32" ? "push-guard.exe" : "push-guard");
+    const bin = () => join(vladHome, "dist", "hooks", "push-guard");
+    const tsHook = () => join(vladHome, "dist", "hooks", "push-guard-hook.js");
+    const item = async (o: { platform?: "darwin" | "win32" | "linux" } = {}) => (await runCheck(ctx({}, o), { only: ["permissions"] })).parts[0]!.items!.find((i: any) => i.id === "permissions:push-guard")!;
+    const good = (x = true) => { w(bin(), "// stub"); chmodSync(bin(), x ? 0o755 : 0o644); w(tsHook(), "// stub"); };
+    const setup = (o: { platform?: "darwin" | "win32" | "linux" } = {}) => runSetup(ctx(perms(), { yes: true, ...o }), { only: ["permissions"] });
+    const isWrapper = (c: string) => c.startsWith("sh -c ") && c.includes(bin()) && c.includes("push-guard-hook.js") && c.includes("exec node");
     it("ikili yoksa node TS kancası yazılır", async () => {
-      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
+      await setup();
       expect(cmds().filter((c) => /push-guard-hook\.js"$/.test(c.replace(/\\/g, "/")))).toHaveLength(1);
     });
-    it("ikili varsa node'suz ikili yolu yazılır; TS kancası ve çift kayıt yok; check ok", async () => {
-      w(bin(), "// stub");
-      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
-      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
-      const c = cmds().map((x) => x.replace(/\\/g, "/"));
-      expect(c.filter((x) => x === `"${join(vladHome, "dist", "hooks", process.platform === "win32" ? "push-guard.exe" : "push-guard").replace(/\\/g, "/")}"`)).toHaveLength(1);
-      expect(c.some((x) => x.includes("push-guard-hook.js"))).toBe(false);
-      const st = (await runCheck(ctx(), { only: ["permissions"] })).parts[0]!.items!.find((i: any) => i.id === "permissions:push-guard")!.status;
-      expect(st).toBe("ok");
+    it("ikili taze ve +x ise sarmalayıcı yazılır (ikili varsa ikili, yoksa TS'e düşer); çift kayıt yok; check ok", async () => {
+      good();
+      await setup(); await setup();
+      const c = cmds().filter((x) => x.includes("push-guard"));
+      expect(c).toHaveLength(1);
+      expect(isWrapper(c[0]!)).toBe(true);
+      expect((await item()).status).toBe("ok");
     });
-    it("eski TS kaydı varken ikili belirince TS girdisi ikiliyle değişir; uninstall ikisini de siler", async () => {
-      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
-      w(bin(), "// stub");
-      await runSetup(ctx(perms(), { yes: true }), { only: ["permissions"] });
-      expect(cmds().filter((x) => x.includes("push-guard"))).toHaveLength(1);
-      expect(cmds().some((x) => x.includes("push-guard-hook.js"))).toBe(false);
+    it("sarmalayıcı gerçekten çalışır: ikili varsa onu, yoksa TS kancasını çalıştırır (127 ile fail-open olmaz)", async () => {
+      if (process.platform === "win32") return;
+      w(bin(), "#!/bin/sh\necho RUST"); chmodSync(bin(), 0o755);
+      w(tsHook(), "console.log('TS')");
+      await setup();
+      const cmd = cmds().find((x) => x.includes("push-guard"))!;
+      expect(execFileSync("/bin/sh", ["-c", cmd]).toString().trim()).toBe("RUST");
+      rmTemp(bin());
+      expect(execFileSync("/bin/sh", ["-c", cmd]).toString().trim()).toBe("TS");
+    });
+    it("+x'siz ikili: TS yazılır, check ikiliyi kullanılabilir saymaz", async () => {
+      good(false);
+      await setup();
+      expect(cmds().filter((x) => x.includes("push-guard")).every((x) => !isWrapper(x))).toBe(true);
+      expect((await item()).status).toBe("ok");
+    });
+    it("bayat ikili (native/push-guard kaynağı daha yeni): TS yazılır; Rust kayıtlıysa check 'eski'", async () => {
+      good();
+      await setup();
+      expect(isWrapper(cmds().find((x) => x.includes("push-guard"))!)).toBe(true);
+      const src = join(vladHome, "native", "push-guard", "src", "main.rs");
+      w(src, "// yeni");
+      const future = new Date(Date.now() + 60_000);
+      utimesSync(src, future, future);
+      const it1 = await item();
+      expect(it1.status).toBe("eski");
+      await setup();
+      expect(cmds().filter((x) => x.includes("push-guard")).every((x) => !isWrapper(x))).toBe(true);
+      expect((await item()).status).toBe("ok");
+    });
+    it("TS kayıtlı ama taze ikili hazır: check 'eski' (geçiş metni); setup yeniden koşunca sarmalayıcıya geçer", async () => {
+      w(tsHook(), "// stub");
+      await setup();
+      good();
+      const r = await item();
+      expect(r.status).toBe("eski");
+      expect(r.evidence).toMatch(/geçiş|Rust/);
+      await setup();
+      expect(isWrapper(cmds().find((x) => x.includes("push-guard"))!)).toBe(true);
+    });
+    it("kayıtlı tırnaklı Rust komutu (eski biçim) ikili silinince kanca düşer: check 'eksik'", async () => {
+      w(settings(), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob", hooks: [{ type: "command", command: `"${bin()}"` }] }] } }));
+      w(tsHook(), "// stub");
+      expect((await item()).status).not.toBe("ok");
+    });
+    it("win32: Rust kullanılmaz, node \"…\" biçimi korunur (PowerShell'de tırnaklı dize çağrı değil)", async () => {
+      good();
+      await setup({ platform: "win32" });
+      const c = cmds().find((x) => x.includes("push-guard"))!;
+      expect(c).toMatch(/^node ".*push-guard-hook\.js"$/);
+    });
+    it("uninstall tüm biçimleri (TS, sarmalayıcı) siler", async () => {
+      good();
+      await setup();
       await runUninstall(ctx(), "hooks");
       expect((jr(settings()).hooks?.PreToolUse ?? []).flatMap((e: any) => e.hooks).some((x: any) => /push-guard/.test(x.command))).toBe(false);
     });

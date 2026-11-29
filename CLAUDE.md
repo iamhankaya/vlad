@@ -31,7 +31,7 @@ Ayrıntılar `docs/claude-ayrinti.md`'de (kurulmamış makine, gömülü kullan�
 ## Yetki sınırları
 
 - Dış dünyaya etki eden **her** eylem kullanıcının **açık onayını** ister: `git push`, `gh pr create`, merge, mail gönderme. "Sanırım istiyor" yetmez; açıkça sor, açık "evet" bekle.
-- **Telefon onayı** (`vlad mode request <komut> [argümanlar]`, karar 2026-11-20): kullanıcının telefondan verdiği açık onay; manifestteki her komut istenebilir (`console: none`, `remote`, `agent *` hariç; D-vlad-086), korunan küme mode night|watch|off, install, setup, monitor|memwatch|hunter install|uninstall (süre/yasaklılar `docs/claude-ayrinti.md`). Onay olmadan dış etkili eylem yapılmaz (`docs/uzaktan-onay.md`).
+- **Telefon onayı** (`vlad mode request <komut> [argümanlar]`, karar 2026-11-20): kullanıcının telefondan verdiği açık onay; manifestteki her komut istenebilir (`console: none`, `remote`, `agent *` hariç; D-vlad-086); korunan küme (hariç tutulsa da istenebilir) mode night|watch|off, install, setup, monitor|memwatch|hunter install|uninstall (süre/yasaklılar `docs/claude-ayrinti.md`). Onay olmadan dış etkili eylem yapılmaz (`docs/uzaktan-onay.md`).
 - **İstisnalar:** `autonomy: pr` çalışanları yalnız kendi `vlad/<id>` dalını push eder (force yok) ve CI'ı izler (ana/entegrasyon dalına push/merge/PR yok). `kb:` commit'lerinin kb reposuna gönderimi önceden onaylıdır: `vlad kb commit --push` sormadan çalışır. Kod (vlad reposu) push'u her zaman onay ister.
 - Push/PR için CLI komutu yoktur; onaydan sonra `git -C <worktree> …` / `gh` ile görevin worktree'sinde sen yaparsın. Merge yalnız açık onaydan sonra: yerel görev/fazda `/integrate` akışındaki `git -C <proje-yolu> merge --no-ff vlad/<id>`; uzak görevde `vlad task merge <id>`.
 
