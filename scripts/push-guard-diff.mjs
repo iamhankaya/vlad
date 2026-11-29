@@ -129,7 +129,9 @@ const paths = [
 ];
 const benign = ["ls -la", "npm test", "cat README.md", "grep -r mode.json src", "git diff -- src/mode/mode.json", "echo hi > /tmp/out.txt", "sed -n 1,40p ~/.claude/settings.json 2>&1",
   "rm *.json", "rm -rf build/*", "cat x 2>/dev/null", "jq . a.json", "python3 x.py", "git checkout -b x", "sed -i '' s/a/b/ f", "ls ~/dev/*", "grep -r '.*' src", "echo [", "node -e 'x[0]'"];
-const writers = ["echo x >", "echo x >>", "echo x >|", "rm -rf", "cp -t", "cd", "cd $P && echo x > settings.json #", "install -t", "tee", "cp x", "mv a", "rm", "sed -i s/a/b/", "truncate -s0", "ln -s x", "python3 -c \"open('$P','w')\" #", "cat", "grep x", "ls", "jq . a | sponge", "git checkout --"];
+// F-vlad-350: yorumlayıcı okuma/yazma eşleri ($P yol: salt okuma anması ↔ yazma göstergeli eş)
+const writers350 = ["python3 -c \"print(d['x'])\" #", "node -e \"fs.writeFileSync('$P','x')\" #", "awk '{print}' #", "perl -pi -e 's/a/b/' #", "jq .a #", "python3 -I -c \"open('$P','w')\" #", "ruby -e \"File.read('$P')\" #", "rsync -a $P /tmp/x/ #", "rsync -a /tmp/x/ #", "cp -t", "node -e \"x=[k)\" #", "python3 -c \"print(sys.argv[1])\" #"];
+const writers = [...writers350, "echo x >","echo x >>", "echo x >|", "rm -rf", "cp -t", "cd", "cd $P && echo x > settings.json #", "install -t", "tee", "cp x", "mv a", "rm", "sed -i s/a/b/", "truncate -s0", "ln -s x", "python3 -c \"open('$P','w')\" #", "cat", "grep x", "ls", "jq . a | sponge", "git checkout --"];
 
 function bashCommand() {
   const r = rnd();

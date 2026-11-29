@@ -291,6 +291,11 @@ impl<'a> Guard<'a> {
         static WRITE_TOOL: OnceLock<Regex> = OnceLock::new();
         static REDIR: OnceLock<Regex> = OnceLock::new();
         static WS_SPLIT: OnceLock<Regex> = OnceLock::new();
+        static INTERP: OnceLock<Regex> = OnceLock::new();
+        static INTERP_WRITE: OnceLock<Regex> = OnceLock::new();
+        static INTERP_FLAG_I: OnceLock<Regex> = OnceLock::new();
+        static STD_WRITE: OnceLock<Regex> = OnceLock::new();
+        static COPY_ANYARG: OnceLock<Regex> = OnceLock::new();
         let shell_c = re(
             &SHELL_C,
             r#"(?:^|[⟨WS⟩;&|(])(?i-u:ba|z|da)?(?:(?i-u:s)|ſ)(?i-u:h)⟨s⟩+(?:-⟨S⟩+⟨s⟩+)*-[A-Za-z0-9_]*(?i-u:c)⟨s⟩+(?:"((?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*)"|'([^']*)')|⟨b⟩(?i-u:eval)⟨s⟩+(?:"((?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*)"|'([^']*)')"#,
@@ -311,6 +316,9 @@ impl<'a> Guard<'a> {
         if self.secret_hit(cmd)? {
             return Ok(Some(format!("{} (anahtar: gizli mod anahtarına dokunulamaz)", WHY)));
         }
+        // F-vlad-350 (mode-guard.ts `foldedCmd`): yorumlayıcı yazma göstergeleri komutun tamamında, APFS katlı + ASCII küçük harf (TS `/i`); `std(out|err).write` göstergeden önce silinir
+        let lowered = fold(cmd).to_ascii_lowercase();
+        let interp_cmd = re(&STD_WRITE, r"std(?:out|err)\.write[a-z0-9_]*").replace_all(&lowered, "").into_owned();
         let raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
         let mode_cmd = re(
             &MODE_CMD,
@@ -327,11 +335,20 @@ impl<'a> Guard<'a> {
             }
             let clean = re(&CLEAN, r"[0-9]*>&[0-9]+|&?[0-9]*>>?⟨s⟩*/dev/null").replace_all(&seg, " ").into_owned();
             let toks: Vec<&str> = re(&SEP_TOKEN, r#"[⟨WS⟩;&|<>(),='"]+"#).split(&clean).filter(|s| !s.is_empty()).collect();
+            let folded_clean = fold(&clean); // K1: ſed, baſh, inſtall, aw\u{212A}
+            // F-vlad-350: kesin yazıcılar; yorumlayıcılar (perl/python/node/ruby/awk) yalnız yazma göstergesiyle (mode-guard.ts INTERP*); jq listeden çıktı
             let tools = re(
                 &WRITE_TOOL,
-                r"(?:^|⟨s⟩)(?i-u:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|perl|python3?|node|ruby|sh|bash|zsh|pwsh|powershell|jq|sponge|patch|awk|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?:⟨s⟩|$)|⟨b⟩(?i-u:sed)⟨b⟩[^|;&]*⟨s⟩(?:-[A-Za-z]*(?i-u:i)|--(?i-u:in-place))|⟨b⟩(?i-u:git)⟨s⟩+(?i-u:apply|checkout|restore)⟨b⟩",
+                r"(?:^|⟨s⟩)(?i-u:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|sh|bash|zsh|pwsh|powershell|sponge|patch|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?:⟨s⟩|$)|⟨b⟩(?i-u:sed)⟨b⟩[^|;&]*⟨s⟩(?:-[A-Za-z]*(?i-u:i)|--(?i-u:in-place))|⟨b⟩(?i-u:git)⟨s⟩+(?i-u:apply|checkout|restore)⟨b⟩",
             )
-            .is_match(&fold(&clean)); // K1: ſed, baſh, inſtall, aw\u{212A}
+            .is_match(&folded_clean)
+                || (re(&INTERP, r"(?:^|⟨s⟩)(?i-u:perl|python3?|node|ruby|awk)(?:⟨s⟩|$)").is_match(&folded_clean)
+                    && (re(
+                        &INTERP_WRITE,
+                        r#"write|append|truncat|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utimes|touch|mkfifo|savefig|to_csv|to_json|to_file|tofile|pickle|⟨b⟩dump⟨b⟩|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|⟨b⟩chr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|⟨b⟩function⟨s⟩*\(|⟨b⟩import⟨s⟩*\(|\[[^\]]*["'`][^\]]*\+|\.(?:rm|cp)[a-z0-9_]*\(|⟨b⟩os\.(?:replace|open|fdopen)|⟨b⟩open[a-z0-9_]*⟨b⟩(?s:.)*(?:,|⟨b⟩mode⟨s⟩*=|⟨b⟩flag⟨s⟩*:)⟨s⟩*\\?["'][rwax]?[+wax][bt]*\\?["']|--in-place|inplace"#,
+                    )
+                    .is_match(&interp_cmd)
+                        || re(&INTERP_FLAG_I, r"(?:^|⟨s⟩)-[A-Za-z]*i").is_match(&folded_clean)));
             let redirect_targets: Vec<&str> = re(&REDIR, r"(?:>[>|]?)⟨s⟩*([^⟨WS⟩;&|<>()]+)").captures_iter(&clean).map(|c| c.get(1).unwrap().as_str()).collect();
             let ws_toks: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(&clean).collect();
             for t in ws_toks.iter().chain(raw_toks.iter()) {
@@ -345,6 +362,8 @@ impl<'a> Guard<'a> {
             let folded = fold(&clean);
             let destroy = re(&DESTROY, r"(?:^|⟨s⟩)(?i-u:rm|mv|rmdir|unlink|shred|trash(?:-put)?)(?:⟨s⟩|$)").is_match(&folded);
             let copyish = re(&COPYISH, r"(?:^|⟨s⟩)(?i-u:cp|install|rsync|ln|scp|tar|unzip)(?:⟨s⟩|$)").is_match(&folded);
+            // F-vlad-350: kopyalamada (taşıma/silme değil) yalnız hedef işlenenler dizin-yazma sayılır; tar/unzip: her argüman
+            let dests: Option<Vec<String>> = if copyish && !destroy && !re(&COPY_ANYARG, r"(?:^|⟨s⟩)(?i-u:tar|unzip)(?:⟨s⟩|$)").is_match(&folded_clean) { Some(copy_dests(&ws_toks)) } else { None };
             for t in list {
                 let mut hit = None;
                 for cand in &cands { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
@@ -356,7 +375,7 @@ impl<'a> Guard<'a> {
                             _ => None,
                         },
                     };
-                    if hit.is_none() && tools && (destroy || copyish) {
+                    if hit.is_none() && tools && (destroy || copyish) && dests.as_ref().is_none_or(|d| d.iter().any(|w| w == t || w.contains(t))) {
                         hit = self.dir_protected(t, destroy)?; // F-vlad-413: korunan kökün kendisi/atası
                     }
                     if hit.is_some() {
@@ -616,6 +635,35 @@ impl<'a> Guard<'a> {
 /// `checkWorkerMode(tool, input, kbDir, {vladHome, cwd})`.
 pub fn check_worker_mode(tool: &str, input: &ToolInput, kb: Option<&str>, vlad_home: Option<&str>, cwd: Option<&str>) -> R<Option<String>> {
     Guard::new(kb, vlad_home, cwd).check(tool, input)
+}
+
+/// mode-guard.ts `copyDests`: cp/install/rsync/ln/scp hedef işlenenleri — son işlenen, `-t DIR` / `-xt DIR` / `--target-directory DIR` / `--target-directory=DIR`.
+fn copy_dests(words: &[&str]) -> Vec<String> {
+    static TARGET_EQ: OnceLock<Regex> = OnceLock::new();
+    static TARGET_SHORT: OnceLock<Regex> = OnceLock::new();
+    let (eq, short) = (re(&TARGET_EQ, r"^--target-directory="), re(&TARGET_SHORT, r"^-[A-Za-z]*t$"));
+    let w: Vec<&str> = words.iter().copied().filter(|x| !x.is_empty()).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut last: Option<&str> = None;
+    let mut i = 0usize;
+    while i < w.len() {
+        let x = w[i];
+        if eq.is_match(x) {
+            out.push(x[x.find('=').unwrap() + 1..].to_string());
+        } else if x == "--target-directory" || short.is_match(x) {
+            if let Some(n) = w.get(i + 1) {
+                out.push((*n).to_string());
+                i += 1;
+            }
+        } else if !x.starts_with('-') {
+            last = Some(x);
+        }
+        i += 1;
+    }
+    if let Some(l) = last {
+        out.push(l.to_string());
+    }
+    out
 }
 
 /// Komutu tırnak dışındaki ayraçlarda (`;`, `&`, `|`, `(`, backtick, satır sonu) böler; tırnak/ters bölü atılır.
@@ -1154,6 +1202,36 @@ mod tests {
             set_secret_dir_for_tests(None);
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// F-vlad-350: test/hooks/mode-guard-readonly.test.ts ile PAYLAŞILAN karşıt-girdi tablosu (TS eşi): `allow` salt okuma geçer, `deny` yazma eşi reddedilir.
+    #[test]
+    fn readonly_table() {
+        let t = Tmp::new("ro");
+        let (kb, vh, cwd, sc) = (format!("{}/kb", t.root), format!("{}/vh", t.root), t.cwd(), format!("{}/scratch", t.root));
+        std::fs::create_dir_all(format!("{vh}/dist/hooks")).unwrap();
+        std::fs::create_dir_all(format!("{sc}/bench/h")).unwrap();
+        std::fs::create_dir_all(&kb).unwrap();
+        std::fs::write(format!("{kb}/mode.json"), "{}").unwrap();
+        let (mut allow, mut deny) = (0, 0);
+        for line in include_str!("../../../test/hooks/mode-guard-readonly.cases.tsv").lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let mut p = line.splitn(3, '\t');
+            let (kind, cls, cmd) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
+            let cmd = cmd.replace('⏎', "\n").replace("$KB", &kb).replace("$VH", &vh).replace("$CWD", &cwd).replace("$SC", &sc);
+            let r = check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(&kb), Some(&vh), Some(&cwd)).unwrap();
+            match kind {
+                "allow" => {
+                    allow += 1;
+                    assert_eq!(r, None, "geçmeliydi [{cls}]: {cmd}");
+                }
+                "deny" => {
+                    deny += 1;
+                    assert!(r.is_some(), "reddedilmeliydi [{cls}]: {cmd}");
+                }
+                _ => panic!("bilinmeyen tür: {kind}"),
+            }
+        }
+        assert!(allow >= 15 && deny >= 15, "tablo küçük: allow={allow} deny={deny}");
     }
 
     // K1 (T20261128-01): test/hooks/mode-guard.test.ts APFS ad eşdeğerleri
