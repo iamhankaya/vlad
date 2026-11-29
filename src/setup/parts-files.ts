@@ -297,6 +297,12 @@ export const permissionsPart: SetupPart = {
         d.permissions.allow = [...(d.permissions.allow ?? []), ...WORKER_PERMISSIONS.filter((p) => !(d.permissions.allow ?? []).includes(p))];
         d.permissions.deny = [...(d.permissions.deny ?? []), ...WORKER_DENY.filter((p) => !(d.permissions.deny ?? []).includes(p))]; // mevcut deny korunur
       }
+      // T20261129-10: TS yedeği (dist/hooks/push-guard-hook.js) yokken kayıtlı bir VLAD kancasını yenisiyle DEĞİŞTİRME (yeni kanca da çalışmaz → koruma sessizce fail-open); önce `npm run build`
+      const wantCmd = pushGuardCommand(c.vladHome, c.platform);
+      if (wantPerms && !isWorktreeRoot(c.vladHome) && !existsSync(join(c.vladHome, "dist", "hooks", "push-guard-hook.js"))
+        && (d.hooks?.PreToolUse ?? []).some((e: any) => Array.isArray(e?.hooks) && e.hooks.some((h: any) => h?.command !== wantCmd && pushGuardVariants(c.vladHome).includes(h?.command)))) {
+        throw new Error("dist/hooks/push-guard-hook.js yok: kayıtlı çalışan push-guard kancası değiştirilmedi (koruma düşerdi); önce `npm run build`, sonra yeniden dene");
+      }
       if (wantPerms && !isWorktreeRoot(c.vladHome)) mergePushGuard(d, pushGuardCommand(c.vladHome, c.platform), pushGuardVariants(c.vladHome)); // worktree kökünde yol gömülmez (hooks part ile aynı kural)
       if (wantDirs && kb) d.permissions.additionalDirectories = [...new Set([...(d.permissions.additionalDirectories ?? []), kb])];
       return d;

@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApproverChannel, WatchHandlers } from "../../src/approver/ntfy.js";
-import { approveTag, computeDigest, denyTag, keyGen, type RandomSource } from "../../src/approver/request.js";
+import { approveTag, computeDigest, denyTag, execArgvFor, keyGen, type RandomSource } from "../../src/approver/request.js";
 import { runApprover, type ApproverDeps } from "../../src/approver/service.js";
 import { createStore, type Store } from "../../src/approver/store.js";
 import { LIMITS, type AckRecord, type PendingRecord, type RateState, type ResultRecord } from "../../src/approver/types.js";
-import { approverDir, initKey, readKey, setSecretDirForTests } from "../../src/mode/token.js";
+import { approverDir, initKey, readKey, requireModeAuthority, setSecretDirForTests } from "../../src/mode/token.js";
 import { secretHits } from "../support/approver-secrets.js";
 import { IS_WIN } from "../support/platform.js";
 
@@ -589,6 +589,32 @@ describe("approver: service VMT2 yalnız korunan komut kümesine verilir", () =>
     ch.h!.onBody(body("a1", p2));
     await resultOf(p2.id);
     expect(execRun.mock.calls[1]![1]).toBe("");
+  });
+});
+
+describe("approver: service setup --only permissions yürütme argv'si (T20261129-10)", () => {
+  it("executor genişletilmiş argv'yi alır; VMT2 TAM bu argv'ye bağlıdır; sonuç kaydı ve log execArgv'yi de taşır", async () => {
+    start();
+    const approved = ["setup", "--only", "permissions"];
+    const p = await open(1, approved, "setup");
+    ch.h!.onBody(body("a1", p));
+    const r = await resultOf(p.id);
+    const [argv, token] = execRun.mock.calls[0]!;
+    expect(argv).toEqual(execArgvFor(approved));
+    expect(argv).not.toEqual(approved);
+    // çocuğun requireModeAuthority'si process.argv.slice(2) = executor'a verilen argv ile karşılaştırır
+    expect(() => requireModeAuthority({ VLAD_MODE_TOKEN: token }, new Date(t), argv)).not.toThrow();
+    expect(r.argv).toEqual(approved); expect(r.execArgv).toEqual(execArgvFor(approved));
+    await waitFor(() => logText().includes("execArgv"), "log");
+    expect(logText()).toMatch(/execArgv \["setup","--only","permissions",.*"--confirm","permissions-write"\]/); // log yazıcısı `--answers` değerini maskeler; yürütülen biçim yine de görünür
+  });
+  it("genişletme olmayan komutta execArgv kaydı yok", async () => {
+    start();
+    const p = await open(1, ["setup", "--upgrade"], "setup");
+    ch.h!.onBody(body("a1", p));
+    const r = await resultOf(p.id);
+    expect(execRun.mock.calls[0]![0]).toEqual(["setup", "--upgrade"]);
+    expect(r.execArgv).toBeUndefined();
   });
 });
 

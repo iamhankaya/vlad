@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { approveTag, computeDigest, denyTag, keyGen, newId, newNonce, newTopic, parseDecision, renderNotification, validateRequest } from "../../src/approver/request.js";
+import { approveTag, computeDigest, denyTag, execArgvFor, keyGen, newId, newNonce, newTopic, parseDecision, renderNotification, validateRequest } from "../../src/approver/request.js";
 import type { PendingRecord } from "../../src/approver/types.js";
 import { secretHits } from "../support/approver-secrets.js";
 
@@ -124,6 +124,42 @@ describe("approver: allowlist (setup)", () => {
     for (const v of ["hooks,config", "hooks,global-skills", "cli"]) expect(argvReason(["setup", "--uninstall", v]), v).toBe("bad_value"); // tek hedef
     expect(argvReason(["setup", "--upgrade", "--confirm", "rm-rf"])).toBe("bad_value");
     expect(argvReason(["setup", "--upgrade", "--yes", "--yes"])).toBe("duplicate_flag");
+  });
+});
+
+describe("approver: setup --only permissions (T20261129-10)", () => {
+  it("tek izinli parça kabul; ek bayrak/ikinci parça/başka parça reddedilir", () => {
+    expect(argvReason(["setup", "--only", "permissions"])).toBe("ok");
+    for (const argv of [["setup", "--only", "permissions", "--yes"], ["setup", "--only", "permissions", "--confirm", "permissions-write"], ["setup", "--only", "permissions", "--dry-run"], ["setup", "--only", "permissions", "hooks"], ["setup", "--only", "permissions", "--only", "permissions"]])
+      expect(argvReason(argv), argv.join(" ")).toBe("bad_flag");
+    expect(argvReason(["setup", "--only", "permissions", "--answers", "a.json"])).toBe("setup_answers_unsupported");
+    for (const only of ["hooks", "permissions,hooks", "hooks,permissions", "agent", "yok", "", "Permissions", "permissions,"]) expect(argvReason(["setup", "--only", only]), only).not.toBe("ok");
+    for (const argv of [["setup", "--yes", "--only", "permissions"], ["setup", "--confirm", "permissions-write", "--only", "permissions"], ["setup", "--only"]]) expect(argvReason(argv), argv.join(" ")).not.toBe("ok");
+    expect(argvReason(["setup", "--upgrade", "--only", "permissions"])).toBe("bad_flag");
+    expect(argvReason(["setup", "--uninstall", "hooks", "--only", "permissions"])).toBe("bad_flag");
+  });
+  it("ret metinleri --only permissions biçimini de anar", () => {
+    for (const argv of [["setup"], ["setup", "--yes"], ["setup", "--only", "hooks"], ["setup", "--bogus"]]) {
+      const r = validateRequest(mk(argv));
+      expect(r.ok, argv.join(" ")).toBe(false);
+      if (!r.ok) expect(r.detail, argv.join(" ")).toContain("--only permissions");
+    }
+  });
+  it("bildirim parçayı ve etkisini (settings.json PreToolUse kancası) gösterir; 700 bayt sınırı içinde", () => {
+    const g = json("golden-notification-setup-upgrade.json"); process.env.TZ = g.tz; process.env.HOME = process.env.USERPROFILE = g.homedir;
+    const m = renderNotification({ ...g.pending, argv: ["setup", "--only", "permissions"] }).message;
+    expect(m).toContain("Parça: permissions");
+    expect(m).toMatch(/settings\.json/); expect(m).toMatch(/PreToolUse/);
+    expect(m).not.toContain("Yükseltme:");
+    expect(m).toContain("Dış etki: permissions-write");
+    for (const s of ["git push origin vlad/*", "gh run", "gh workflow run * --ref vlad/*", "tüm Claude oturumları"]) expect(m, s).toContain(s);
+    expect(Buffer.byteLength(m.split("\n").slice(0, 4).join("\n"), "utf8")).toBeLessThan(700);
+    const r = validateRequest(mk(["setup", "--only", "permissions"]));
+    expect(r.ok).toBe(true);
+  });
+  it("yürütme argv'si yalnız bu biçim için sabit cevap + onay ekler; diğerleri aynen", () => {
+    expect(execArgvFor(["setup", "--only", "permissions"])).toEqual(["setup", "--only", "permissions", "--answers", '{"perms":true}', "--confirm", "permissions-write"]);
+    for (const a of [["setup", "--upgrade"], ["setup", "--uninstall", "hooks"], ["mode", "off"], ["setup", "--only", "hooks"], ["setup", "--only", "permissions", "--yes"]]) expect(execArgvFor(a)).toEqual(a);
   });
 });
 
