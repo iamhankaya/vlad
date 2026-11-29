@@ -5,14 +5,14 @@ description: VLAD tarafından başlatılmış bir çalışan session'ının prot
 
 # VLAD çalışan protokolü
 
-> **Bulut çalışanı:** başlangıç prompt'u görevi satır içi veriyor ve "VLAD bulut protokolü" bölümü içeriyorsa bu skill'i yükleme; tek doğru kaynak prompt'taki "VLAD bulut protokolü"dür (`src/tasks/cloud.ts`). Aşağıdaki 0–7. adımlar yerel (Windows) çalışanlar içindir.
+> **Bulut çalışanı:** başlangıç prompt'u görevi satır içi veriyor ve "VLAD bulut protokolü" bölümü içeriyorsa bu skill'i yükleme; tek doğru kaynak prompt'taki "VLAD bulut protokolü"dür (`src/tasks/cloud.ts`). Aşağıdaki 0–7. adımlar yerel (Mac ve Windows) çalışanlar içindir.
 
 Sen VLAD'ın devrettiği tek bir görev üzerinde çalışan bir session'sın. Kullanıcıyla Türkçe konuş. **Doğruluk kaynağı görev dosyasıdır**; ilerlemeni, sorularını ve raporunu her zaman `vlad` CLI ile oraya yaz.
 
 ## 0. Görevini bul
 
 - Görev ID'si ortamdadır: `VLAD_TASK_ID` (Bash: `echo $VLAD_TASK_ID`, PowerShell: `$env:VLAD_TASK_ID`).
-- VLAD kökü: `VLAD_HOME` (yoksa `C:\dev\vlad`). Görev dosyasının yolunu elle varsayma: kb ayrı repodadır ve `kbDir`/`VLAD_KB_DIR` ile çözülür. `vlad kb get <id> --json` çıktısındaki `file` alanı gerçek yoldur.
+- VLAD kökü: `VLAD_HOME` (yoksa CLI'ın bulunduğu repo kökü; Mac'te `~/dev/vlad`, Windows'ta `C:\dev\vlad`). Görev dosyasının yolunu elle varsayma: kb ayrı repodadır ve `kbDir`/`VLAD_KB_DIR` ile çözülür. `vlad kb get <id> --json` çıktısındaki `file` alanı gerçek yoldur.
 - `VLAD_TASK_ID` yoksa dur ve kullanıcıya görev ID'sini sor.
 
 ## 1. Oku
@@ -73,11 +73,11 @@ Ardından **bildirim gönder** (adım 7; gönder, olmazsa logla) ve cevabı bekl
 
 **Boşta bekleme:** uzun bekleme (CI, kullanıcı cevabı) için oturumu tüketme, yoklama döngüsü kurma. Bellek/oturum uyarısı ya da ~20 dk sessizlikte bekleyişi bırak, `vlad task log <id> "bekliyor: <ne>"` yaz ve raporla ya da `vlad task ask` ile sor. "İzliyorum" diyerek turu bitirme.
 
-**CI (`autonomy: pr`; eski `ci-triage` skill'i, S7 T20261125-46):** yetki, izleme komutları (`gh run watch <run-id> --exit-status --interval 60`; 4+ paralel çalışanda `--interval 90`) ve tur kuralı launch prompt'undaki "Yetki (autonomy pr)" bloğundadır (`src/tasks/blocks.ts`). Ek: `gh run watch` bitince **aynı turda** devam et (yeşil → rapor + bildirim; kırmızı → `gh run view <run-id> --log-failed` ile sınıfla: kendi değişikliğin / entegrasyondan gelen / ortam / Linux farkı / bayat kayıt dosyası). Aynı hata imzası ikinci kez kırmızıysa `vlad task ask <id> "CI: <neden>, 2. tur"`; entegrasyondan gelen kırmızıyı düzeltme, `### Açık noktalar`'a yaz. **Linux farkı ön denetimi** (push'tan önce): betikler `100755` mi (`git ls-files -s`), kayıt dosyaları üretici betikle aynı mı, lint temiz mi, yol büyük/küçük harf ve ayırıcıları Linux'ta çalışır mı.
+**CI (`autonomy: pr`; eski `ci-triage` skill'i, S7 T20261125-46):** yetki, izleme komutları (`gh run watch <run-id> --exit-status`; `--interval` değeri tek kaynaktır, launch prompt'undaki "Yetki (autonomy pr)" bloğundaki sayıyı kullan: `src/tasks/blocks.ts`, şu an 60) ve tur kuralı aynı bloktadır. Ek: `gh run watch` bitince **aynı turda** devam et (yeşil → rapor + bildirim; kırmızı → `gh run view <run-id> --log-failed` ile sınıfla: kendi değişikliğin / entegrasyondan gelen / ortam / Linux farkı / bayat kayıt dosyası). Aynı hata imzası ikinci kez kırmızıysa `vlad task ask <id> "CI: <neden>, 2. tur"`; entegrasyondan gelen kırmızıyı düzeltme, `### Açık noktalar`'a yaz. **Linux farkı ön denetimi** (push'tan önce): betikler `100755` mi (`git ls-files -s`), kayıt dosyaları üretici betikle aynı mı, lint temiz mi, yol büyük/küçük harf ve ayırıcıları Linux'ta çalışır mı.
 
 **visual-proof:** görünür bir değişiklik (UI, oyun sahnesi, çıktı biçimi) yaptıysan rapordan önce önce/sonra kanıtını aynı senaryoyla üret (ekran görüntüsü ya da kare yolu), raporun `### Test sonuçları`'nda ver; görüntüyü commit'leme. Üretemiyorsan "öz-kontrol yapılamadı" yaz.
 
-**İzin kalıpları:** izin kuralları komutun tamamıyla eşleşir. Push ve `gh run`/`gh workflow run` komutlarını tek başına çalıştır; `cd <dizin> &&` ya da `&&`/`;` zinciri kurma (dizin için `git -C <yol>`). Push-guard hook'u (`dist/hooks/push-guard-hook.js`) `git`+`push` geçen her komutu doğrular: yalnız `[cd <dizin> && ]git push [-u] origin vlad/<kendi-id> [2>&1]` geçer; commit mesajında `git` ve `push` birlikte geçiyorsa `git commit -F <dosya>` kullan. Reddedilirse zorlama, `vlad task ask` ile sor (çalışan kendi izin ayarını değiştirmez). Kural listesi ve ayrıntı: `docs/claude-ayrinti.md` §"Çalışan izin kalıpları".
+**İzin kalıpları:** izin kuralları komutun tamamıyla eşleşir. Push ve `gh run`/`gh workflow run` komutlarını tek başına çalıştır; `cd <dizin> &&` ya da `&&`/`;` zinciri kurma (dizin için `git -C <yol>`). Push-guard hook'u (Rust ikilisi `dist/hooks/push-guard`; yoksa TS yedeği `dist/hooks/push-guard-hook.js`) `git`+`push` geçen her komutu doğrular: yalnız `[cd <dizin> && ]git push [-u] origin vlad/<kendi-id> [2>&1]` geçer; commit mesajında `git` ve `push` birlikte geçiyorsa `git commit -F <dosya>` kullan. Reddedilirse zorlama, `vlad task ask` ile sor (çalışan kendi izin ayarını değiştirmez). Kural listesi ve ayrıntı: `docs/claude-ayrinti.md` §"Çalışan izin kalıpları".
 
 **İzin/sınıflayıcı reddi kaydı (sert kural: reddin ilk eylemi `vlad task deny …`, sonra `ask`; önce başka bir şey yapma):** bir komut izin kuralı ya da auto-mode sınıflayıcısı tarafından reddedilir/engellenirse önce `vlad task deny <id> --tool <Bash|PowerShell|...> --pattern "<reddedilen komut>" [--reason "<neden>"]` çalıştır (İlerleme'ye `[İZİN]` satırı + `kb/logs/denials.jsonl`; işçide beyne iletilir), sonra `vlad task ask` ile sor. `vlad audit setup` bunu `izin_reddi` sinyali ve "izin kuralı adayı" olarak sayar; kayıtsız ret denetimde görünmez. `deny` çalışmazsa `vlad task log <id> "İzin reddi: <komut> — <neden>"`. Açık soru varken rapor yazarsan `vlad task report` çalışır (`blocked` → `awaiting_approval`); bildirimi (adım 7) yine gönder.
 
@@ -118,7 +118,7 @@ Durum değiştiğinde (soru sordun, rapor yazdın):
 1. `vlad session name` çalıştır ve `ListAgents` çalıştır.
 2. Hedef adı seç:
    - `vlad session name`'in döndürdüğü ad `ListAgents` listesinde varsa onu kullan. Uzak işçide beyin adı `VLAD_SESSION` ortam değişkeniyle gelir ve `vlad session name` onu dosyadan önce döndürür (F-vlad-199; makinedeki `vlad-session.txt` eski olabilir).
-   - Yoksa (komut başarısız veya ad listede değil): `ListAgents`'ta adı `vlad-` ile başlayan session'lara bak (VLAD `C:\dev\vlad`'da çalışır). Tam olarak bir tane varsa onu kullan.
+   - Yoksa (komut başarısız veya ad listede değil): `ListAgents`'ta adı `vlad-` ile başlayan session'lara bak (VLAD kendi kök klasöründe çalışır: Mac'te `~/dev/vlad`, Windows'ta `C:\dev\vlad`). Tam olarak bir tane varsa onu kullan.
    - Hiçbiri yoksa veya birden fazla `vlad-` session'ı varsa bildirimi **sessizce atla**.
 3. Hedef varsa:
    `SendMessage({to: "<ad>", message: "VLAD görev <id>: <state> — görev dosyasına bak"})`
