@@ -2,14 +2,15 @@ import type { Command } from "commander";
 import { join } from "node:path";
 import { idleTasks } from "../../tasks/liveness.js";
 import { loadConfig } from "../../kb/index.js";
+import { readNow } from "../../kb/test-clock.js";
 import type { TaskState } from "../../kb/index.js";
 import { listTasksWithWarnings, modelInfo, getTask, markDigested, readyWithLimit, saveTask } from "../../tasks/index.js";
 import { digestSummaryWarning } from "../../projects/status.js";
 import type { Kit } from "../kit.js";
 import type { Opts } from "../ctx.js";
 
-/** `task list --json` varsayılan alanları: vlad-desktop (src/models/task.ts) ve skill'lerin okuduğu kısa küme. */
-const SHORT_FIELDS = ["id", "project", "title", "kind", "state", "autonomy", "branch", "worktree", "session_id", "created", "updated", "error", "role", "parent", "depends_on", "phase", "machine", "effective_model"];
+/** `task list --json` varsayılan alanları: vlad-desktop (src/models/task.ts) ve skill'lerin okuduğu kısa küme. vlad-read sözleşmesi (native/vlad-read/contract.json `taskListFields`) aynı listeyi sabitler. */
+export const SHORT_FIELDS = ["id", "project", "title", "kind", "state", "autonomy", "branch", "worktree", "session_id", "created", "updated", "error", "role", "parent", "depends_on", "phase", "machine", "effective_model"];
 
 export function registerTaskList(task: Command, k: Kit): void {
   const { ctx, out, def, taskLine, withModel, integrationInfo, TASK_FIELDS, DERIVED_FIELDS } = k;
@@ -71,7 +72,7 @@ export function registerTaskList(task: Command, k: Kit): void {
   def(task, "idle", "Uzun süredir güncellenmeyen running/blocked görevler (bekçi modu dürtmesi için)", (o: Opts) => {
     const minutes = Number(o.minutes);
     if (!(minutes >= 0)) throw new Error(`geçersiz --minutes: ${o.minutes}`);
-    const tasks = idleTasks(new Date(), minutes);
+    const tasks = idleTasks(readNow(), minutes); // VLAD_TEST_NOW: vlad-read eşlik testi (T20261128-20)
     out(o, { minutes, tasks }, tasks.map((t) => `${t.id}  ${t.state.padEnd(8)} ${t.idle_minutes} dk  ${t.branch ?? "-"}  ${t.last_log ?? ""}`).join("\n"));
   }).option("--minutes <n>", "en az bu kadar dakikadır sessiz", "30");
   // --- machines:A ---

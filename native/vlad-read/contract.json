@@ -1,0 +1,37 @@
+{
+  "_doc": "vlad-read sözleşmesi (T20261128-20, D-vlad-094). Rust (cargo testleri: defer.rs, cmd.rs) ve TS (test/vlad-read/contract.test.ts) bu dosyaya karşı sabitlenir. Değiştirmek sözleşme değişikliğidir: vlad task ask. Ayrıntı: docs/superpowers/specs/2026-11-28-vlad-read-contract.md",
+  "version": 1,
+  "binary": {
+    "crate": "native/vlad-read",
+    "out": "dist/bin/vlad-read",
+    "build": "node scripts/build-native.mjs vlad-read"
+  },
+  "argv": {
+    "task list": { "required": ["--json"], "flags": ["--undigested"], "values": ["--state", "--project", "--parent", "--limit"] },
+    "task idle": { "required": ["--json"], "flags": [], "values": ["--minutes"], "defaults": { "--minutes": "30" } },
+    "status": { "required": ["--json", "--no-mark"], "flags": [], "values": [] }
+  },
+  "env": {
+    "clock": "VLAD_TEST_NOW",
+    "clockFormat": "^[0-9]{1,15}$",
+    "trace": "VLAD_READ_TRACE",
+    "node": "VLAD_READ_NODE"
+  },
+  "defer": {
+    "trace": "vlad-read defer: <code>[: <ayrıntı>]",
+    "nodeFailExit": 127,
+    "codes": ["argv", "forward", "config", "kb", "io", "utf8", "symlink", "yaml", "schema", "time", "role", "mode", "disk", "emulator", "record", "panic", "not_implemented", "node"]
+  },
+  "output": {
+    "taskListKeys": ["tasks", "warnings"],
+    "taskListFields": ["id", "project", "title", "kind", "state", "autonomy", "branch", "worktree", "session_id", "created", "updated", "error", "role", "parent", "depends_on", "phase", "machine", "effective_model"],
+    "taskIdleKeys": ["minutes", "tasks"],
+    "taskIdleFields": ["id", "state", "project", "title", "idle_minutes", "branch", "last_log"],
+    "statusKeys": ["counts", "active", "failed", "newlyStalled", "inbox", "undigested", "oldestUndigested?", "openSevereFindings", "mode", "pendingDigest", "staleSummaries", "kbDirty?", "kbLint", "diskWarning?", "emulatorWarning?"],
+    "statusCounts": ["queued", "running", "blocked", "stalled", "awaiting_approval", "done", "failed", "cancelled"],
+    "statusActiveExtra": ["role_model", "effective_model", "integration_worktrees?"],
+    "integrationWorktreeFields": ["project", "repo", "branch", "worktree"],
+    "staleSummaryFields": ["slug", "state", "newer"],
+    "kbLintEmpty": { "count": 0, "byCode": {}, "at": null }
+  }
+}
