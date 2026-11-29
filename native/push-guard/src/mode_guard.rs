@@ -328,6 +328,9 @@ impl<'a> Guard<'a> {
         // olası cwd'ler (TS ctxs): kesin kapsamlı cd değiştirir; alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
         let mut cands: Vec<Option<String>> = vec![self.vcwd.borrow().clone()];
         for (seg, raw, pre, post) in segments_ex(cmd) {
+            if seg == DEEP {
+                return Ok(Some(format!("{} (komut ikamesi çok derin iç içe)", WHY)));
+            }
             // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
             if let Some(mm) = mode_cmd.captures(&fold(&seg)) {
                 if mm[1].to_lowercase() != "status" {
@@ -1095,22 +1098,89 @@ fn segments(cmd: &str) -> Vec<String> {
 
 /// TS `segmentsEx`: (parça, açan ayraç, kapatan ayraç; `&&`/`||` birleşik) — cd kapsamı (alt kabuk/boru/arka plan) için.
 /// mode-guard.ts `substEnd`: ikamenin son karakterinin indeksi (kapanış yoksa son karakter); `$(` için parantez derinliği sayılır.
-fn subst_end(c: &[char], i: usize) -> usize {
-    if c[i] == '`' {
-        return c[i + 1..].iter().position(|&x| x == '`').map_or(c.len() - 1, |p| i + 1 + p);
+fn subst_end(c: &[char], i: usize, nest: usize) -> usize {
+    let n = c.len();
+    if nest > 40 {
+        return n;
     }
-    let mut d = 1;
-    for (j, &x) in c.iter().enumerate().skip(i + 2) {
-        if x == '(' {
-            d += 1;
-        } else if x == ')' {
-            d -= 1;
-            if d == 0 {
+    if c[i] == '`' {
+        let mut j = i + 1;
+        while j < n {
+            if c[j] == '\\' {
+                j += 1;
+            } else if c[j] == '`' {
+                return j;
+            }
+            j += 1;
+        }
+        return n;
+    }
+    let (mut depth, mut q): (i32, Option<char>) = (1, None);
+    let mut j = i + 2;
+    while j < n {
+        let ch = c[j];
+        if q == Some('\'') {
+            if ch == '\'' {
+                q = None;
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '\\' {
+            j += 2;
+            continue;
+        }
+        let sub = ch == '`' || (ch == '$' && c.get(j + 1) == Some(&'('));
+        if q == Some('"') {
+            if ch == '"' {
+                q = None;
+            } else if sub {
+                j = subst_end(c, j, nest + 1);
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            q = Some(ch);
+            j += 1;
+            continue;
+        }
+        if sub {
+            j = subst_end(c, j, nest + 1) + 1;
+            continue;
+        }
+        if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth -= 1;
+            if depth == 0 {
                 return j;
             }
         }
+        j += 1;
     }
-    c.len() - 1
+    n
+}
+
+/// İç içe ikame sınırı aşıldı: fail-closed reddedilir (TS `DEEP`).
+const DEEP: &str = "\0deep";
+
+/// Komut ikamesini işler (TS segmentsEx ikame kolu): dış metne `$( gövde )` boşluklu eklenir, gövde ek segment olur; yeni dizin döner.
+fn subst_apply(chars: &[char], i0: usize, depth: usize, extras: &mut Vec<(String, String, String, String)>, cur: &mut String, prev: &mut Option<char>) -> usize {
+    let dollar = chars[i0] == '$';
+    let e = subst_end(chars, i0, 0);
+    let b0 = i0 + if dollar { 2 } else { 1 };
+    let body: String = if b0 <= e.min(chars.len()) { chars[b0..e.min(chars.len())].iter().collect() } else { String::new() };
+    if depth < 4 {
+        extras.extend(segments_ex_d(&body, depth + 1));
+    } else {
+        extras.push((DEEP.to_string(), DEEP.to_string(), String::new(), String::new()));
+    }
+    cur.push_str(if dollar { "$( " } else { "` " });
+    cur.push_str(&body);
+    cur.push_str(if dollar { " )" } else { " `" });
+    *prev = Some(chars[e.min(chars.len() - 1)]);
+    e + 1
 }
 
 fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
@@ -1144,14 +1214,7 @@ fn segments_ex_d(cmd: &str, depth: usize) -> Vec<(String, String, String, String
             }
             if qc == '"' && (ch == '`' || (ch == '$' && chars.get(idx) == Some(&'('))) {
                 // komut ikamesi: dış segment bütün kalır, gövde ayrıca denetlenir (TS substEnd)
-                let e = subst_end(&chars, idx - 1);
-                if depth < 4 {
-                    let body: String = chars[idx - 1 + if ch == '$' { 2 } else { 1 }..e.max(idx - 1 + if ch == '$' { 2 } else { 1 })].iter().collect();
-                    extras.extend(segments_ex_d(&body, depth + 1));
-                }
-                cur.extend(chars[idx - 1..=e.min(chars.len() - 1)].iter());
-                prev = Some(chars[e.min(chars.len() - 1)]);
-                idx = e + 1;
+                idx = subst_apply(&chars, idx - 1, depth, &mut extras, &mut cur, &mut prev);
                 continue;
             }
             if ch == qc {
@@ -1176,15 +1239,7 @@ fn segments_ex_d(cmd: &str, depth: usize) -> Vec<(String, String, String, String
         }
         if ch == '`' || (ch == '$' && chars.get(idx) == Some(&'(')) {
             // tırnaksız `$(…)`/`…`: aynı (`cp $(dirname x)/a P`)
-            let e = subst_end(&chars, idx - 1);
-            if depth < 4 {
-                let b0 = idx - 1 + if ch == '$' { 2 } else { 1 };
-                let body: String = chars[b0..e.max(b0)].iter().collect();
-                extras.extend(segments_ex_d(&body, depth + 1));
-            }
-            cur.extend(chars[idx - 1..=e.min(chars.len() - 1)].iter());
-            prev = Some(chars[e.min(chars.len() - 1)]);
-            idx = e + 1;
+            idx = subst_apply(&chars, idx - 1, depth, &mut extras, &mut cur, &mut prev);
             continue;
         }
         if ch == '|' && p == Some('>') {
@@ -1646,7 +1701,7 @@ mod tests {
 
     #[test]
     fn segments_split() {
-        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e) `f`", "f"]); // ikame metni bütün kalır, gövde ayrıca
+        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e) ` f `", "f"]); // ikame metni bütün kalır, gövde ayrıca
         assert_eq!(segments("v\"la\"d mode 'x;y' a\\;b"), vec!["vlad mode x;y a;b"]);
         assert_eq!(segments("x \\"), vec!["x"]);
     }

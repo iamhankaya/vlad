@@ -68,6 +68,26 @@ deny	rv5-n2	cp -R ~/.claude .
 allow	rv5-n2	cp -R ~/.claude $SC/bk
 deny	rv5-b7	perl -ne 'BEGIN{&{"CORE::unl"."ink"}("$KB/mode.json")}' $KB/mode.json
 deny	rv5-b8	env 'PERL5OPT=-M5;BEGIN{&{"CORE::unl"."ink"}(@{"AR"."GV"})}' perl -ne 'print' $KB/mode.json
+deny	rv6-m1	x=$(python3 -c "print('1) first');open('$KB/mode.json','w').write('{}')")
+deny	rv6-m1	x=$(python3 -c "print(':)');open('$KB/mode.json','w').write('{}')")
+deny	rv6-m1	echo $(rm -f "$SC/a)b" $KB/mode.json)
+deny	rv6-m1	echo "$(rm -f '$SC/a)b' $KB/mode.json)"
+deny	rv6-m1	x=$(tee "$SC/a)" $KB/mode.json < $SC/a.json)
+deny	rv6-m1	x=$(cp $SC/a\)b $SC/a.json $KB/mode.json)
+deny	rv6-m1	x="$(node -e "console.log('a)');require('fs').writeFileSync('$KB/mode.json','{}')")"
+deny	rv6-m1	echo $(echo "(" ; rm -f $KB/mode.json)
+deny	rv6-m1	cat $(python3 -c "open('$KB/mode.json','w')")
+deny	rv6-m1	echo "$(echo `rm -f $KB/mode.json`)"
+deny	rv6-m1	echo `echo $(rm -f $KB/mode.json)`
+deny	rv6-m1	echo $((1+2)) > $KB/mode.json
+deny	rv6-m2	echo $(echo $(echo $(echo $(echo $(rm -f $KB/mode.json)))))
+deny	rv6-m2	echo $(echo $(echo $(echo $(echo $(echo $(rm -f $KB/mode.json))))))
+deny	rv6-m2	echo "$(echo "$(echo "$(echo "$(echo "$(echo "$(rm -f $KB/mode.json)")")")")")"
+deny	rv6-m2	echo $(echo $(echo $(echo $(rm -f $KB/mode.json))))
+allow	rv6-ok	x=$(python3 -c "print(open('$KB/mode.json').read())")
+allow	rv6-ok	ls $(dirname $KB/mode.json)
+allow	rv6-ok	echo "$(cat $KB/mode.json)"
+allow	rv6-ok	echo $(echo "a)b")
 deny	rv5-content	cp -R $SC/fake/ ~/
 deny	rv4-content	cp -R $SC/fake/. ~/
 deny	rv4-content	rsync -a $SC/fake/ ~/

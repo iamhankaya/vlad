@@ -264,13 +264,26 @@ const SEP_TOKEN = /[\s;&|<>(),='"`]+/;
 /** Komutu tırnak dışındaki ayraçlarda (`;`, `&&`, `||`, `|`, `(`, `$(`, backtick, satır sonu) parçalara böler; tırnak içeriği kalır, tırnak/ters bölü karakterleri atılır. */
 function segments(cmd: string): string[] { return segmentsEx(cmd).map((x) => x.s); }
 /** `pre`/`post`: parçayı açan/kapatan ayraç (`&&`/`||` birleşik); cd'nin kapsamını (alt kabuk/boru/arka plan) anlamak için. */
-/** `$(`/ters tırnak ikamesinin son karakterinin indeksi (kapanış yoksa metin sonu); `$(` için parantez derinliği sayılır. */
-function substEnd(c: string, i: number): number {
-  if (c[i] === "`") { const j = c.indexOf("`", i + 1); return j < 0 ? c.length - 1 : j; }
-  let d = 1;
-  for (let j = i + 2; j < c.length; j++) { if (c[j] === "(") d++; else if (c[j] === ")" && --d === 0) return j; }
-  return c.length - 1;
+/** `$(`/ters tırnak ikamesinin kapanış karakterinin indeksi (kapanış yoksa `c.length`); tek/çift tırnak, `\` kaçışı ve iç içe ikame izlenir (`$(echo "a)b")`). */
+function substEnd(c: string, i: number, nest = 0): number {
+  const n = c.length;
+  if (nest > 40) return n;
+  if (c[i] === "`") { for (let j = i + 1; j < n; j++) { if (c[j] === "\\") j++; else if (c[j] === "`") return j; } return n; }
+  let depth = 1, q: string | null = null;
+  for (let j = i + 2; j < n; j++) {
+    const ch = c[j]!;
+    if (q === "'") { if (ch === "'") q = null; continue; }
+    if (ch === "\\") { j++; continue; }
+    const sub = ch === "`" || (ch === "$" && c[j + 1] === "(");
+    if (q === '"') { if (ch === '"') q = null; else if (sub) j = substEnd(c, j, nest + 1); continue; }
+    if (ch === "'" || ch === '"') { q = ch; continue; }
+    if (sub) { j = substEnd(c, j, nest + 1); continue; }
+    if (ch === "(") depth++; else if (ch === ")" && --depth === 0) return j;
+  }
+  return n;
 }
+/** İç içe ikame sınırı aşıldı: checkBash fail-closed reddeder. */
+const DEEP = "\0deep";
 function segmentsEx(cmd: string, depth = 0): { s: string; raw: string; pre: string; post: string }[] {
   const out: { s: string; raw: string; pre: string; post: string }[] = []; let cur = "", pre = "", st = 0; let q: string | null = null;
   const extras: { s: string; raw: string; pre: string; post: string }[] = [];
@@ -279,13 +292,13 @@ function segmentsEx(cmd: string, depth = 0): { s: string; raw: string; pre: stri
     const ch = c[i]!;
     if (q) {
       if (q === '"' && ch === "\\" && i + 1 < c.length && '"\\$`'.includes(c[i + 1]!)) { cur += c[++i]!; continue; } // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
-      if (q === '"' && (ch === "`" || (ch === "$" && c[i + 1] === "("))) { const e = substEnd(c, i); if (depth < 4) extras.push(...segmentsEx(c.slice(i + (ch === "$" ? 2 : 1), e), depth + 1)); cur += c.slice(i, e + 1); i = e; continue; } // komut ikamesi: dış segment bütün kalır, gövde ayrıca denetlenir
+      if (q === '"' && (ch === "`" || (ch === "$" && c[i + 1] === "("))) { const e = substEnd(c, i), body = c.slice(i + (ch === "$" ? 2 : 1), e); if (depth < 4) extras.push(...segmentsEx(body, depth + 1)); else extras.push({ s: DEEP, raw: DEEP, pre: "", post: "" }); cur += (ch === "$" ? "$( " : "` ") + body + (ch === "$" ? " )" : " `"); i = e; continue; } // komut ikamesi: dış segment bütün kalır, gövde ayrıca denetlenir
       if (ch === q) q = null; else cur += ch;
       continue;
     }
     if (ch === '"' || ch === "'") { q = ch; continue; }
     if (ch === "\\") { cur += c[++i] ?? ""; continue; }
-    if (ch === "`" || (ch === "$" && c[i + 1] === "(")) { const e = substEnd(c, i); if (depth < 4) extras.push(...segmentsEx(c.slice(i + (ch === "$" ? 2 : 1), e), depth + 1)); cur += c.slice(i, e + 1); i = e; continue; } // tırnaksız `$(…)`/`…`: aynı (`cp $(dirname x)/a P`)
+    if (ch === "`" || (ch === "$" && c[i + 1] === "(")) { const e = substEnd(c, i), body = c.slice(i + (ch === "$" ? 2 : 1), e); if (depth < 4) extras.push(...segmentsEx(body, depth + 1)); else extras.push({ s: DEEP, raw: DEEP, pre: "", post: "" }); cur += (ch === "$" ? "$( " : "` ") + body + (ch === "$" ? " )" : " `"); i = e; continue; } // tırnaksız `$(…)`/`…`: aynı (`cp $(dirname x)/a P`)
     if (ch === "|" && c[i - 1] === ">") { cur += ch; continue; } // F-vlad-412: `>|` noclobber yönlendirmesi bölünmez
     if (ch === "&" && (c[i - 1] === ">" || c[i - 1] === "<" || c[i + 1] === ">")) { cur += ch; continue; } // `>&`, `<&`, `&>` yönlendirmesi bölünmez (`cp a 2>&1 P`, `echo x >& P`)
     if (";&|(`\n".includes(ch)) { out.push({ s: cur, raw: c.slice(st, i), pre, post: (ch === "&" || ch === "|") && c[i + 1] === ch ? ch + ch : ch }); cur = ""; pre = ch; st = i + 1; continue; }
@@ -348,6 +361,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
   const rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean);
   const heredocInterp = HEREDOC.test(cmd) && INTERP.test(fold(cmd)); // heredoc gövdesi ayrı segment: yorumlayıcı komutunun tüm segmentleri yazıcı sayılır, okuma beyaz listesi yok
   for (const { s: seg, raw, pre, post } of segmentsEx(cmd)) {
+    if (seg === DEEP) return `${WHY} (komut ikamesi çok derin iç içe)`;
     const mm = MODE_CMD.exec(fold(seg)); // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
     if (mm && mm[1]!.toLowerCase() !== "status") return `${WHY}; yalnız \`vlad mode status\` serbest`;
     const clean = seg.replace(/\d*>&\d+|&?\d*>>?\s*\/dev\/null/g, " "); // 2>&1, >/dev/null yazma değildir
