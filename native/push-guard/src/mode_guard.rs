@@ -270,6 +270,27 @@ impl<'a> Guard<'a> {
         Ok(None)
     }
 
+    /// mode-guard.ts `protectedVars`: segmentlerde `K=…`/`export K=…`/`env K=…`/`declare -x K=…` ile korunan yola atanan değişken adları.
+    fn protected_vars(&self, segs: &[(String, String, String, String)]) -> R<Vec<String>> {
+        static ASSIGN: OnceLock<Regex> = OnceLock::new();
+        static ONE: OnceLock<Regex> = OnceLock::new();
+        let mut names: Vec<String> = Vec::new();
+        for s in segs {
+            let Some(m) = re(&ASSIGN, r"^(?:(?i-u:export|env|declare|typeset|readonly|local)⟨s⟩+(?:-[A-Za-z0-9_]+⟨s⟩+)*)?((?:[A-Za-z_][A-Za-z0-9_]*=⟨S⟩*⟨s⟩*)+)").captures(&s.0) else { continue };
+            for a in re(&ONE, r"([A-Za-z_][A-Za-z0-9_]*)=(⟨S⟩*)").captures_iter(m.get(1).unwrap().as_str()) {
+                let v = a.get(2).unwrap().as_str();
+                if v.is_empty() {
+                    continue;
+                }
+                let prot = self.protected_path(v, true)?.is_some() || matches!(self.kb, Some(kb) if norm(&expand(v)?).starts_with(&format!("{}/", norm(kb))));
+                if prot && !names.contains(&a[1].to_string()) {
+                    names.push(a[1].to_string());
+                }
+            }
+        }
+        Ok(names)
+    }
+
     fn check_bash(&self, cmd: &str, depth: u32) -> R<Option<String>> {
         let saved = self.vcwd.borrow().clone(); // `cd` ile değişen sanal cwd bu çağrıyla sınırlı (TS: yerel ctx)
         let r = self.check_bash_body(cmd, depth);
@@ -327,7 +348,9 @@ impl<'a> Guard<'a> {
         let heredoc_interp = re(&HEREDOC, r#"<<-?⟨s⟩*["'\\]?[A-Za-z0-9_]"#).is_match(cmd) && re(&INTERP, INTERP_SRC).is_match(&fold(cmd));
         // olası cwd'ler (TS ctxs): kesin kapsamlı cd değiştirir; alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
         let mut cands: Vec<Option<String>> = vec![self.vcwd.borrow().clone()];
-        for (seg, raw, pre, post) in segments_ex(cmd) {
+        let all_segs = segments_ex(cmd);
+        let prot_vars = self.protected_vars(&all_segs)?;
+        for (seg, raw, pre, post) in all_segs {
             if seg == DEEP {
                 return Ok(Some(format!("{} (komut ikamesi çok derin iç içe)", WHY)));
             }
@@ -348,6 +371,14 @@ impl<'a> Guard<'a> {
             let interp = re(&INTERP, INTERP_SRC).is_match(&folded_clean)
                 && !re(&READ_CMDS, r"^(?:⟨S⟩*/)?(?i-u:grep|egrep|fgrep|cat|head|tail|wc|ls|less|more|stat)(?:⟨s⟩|$)").is_match(&folded_clean);
             let tools = write_tool || interp || heredoc_interp; // K1: ſed, baſh, inſtall, awK
+            // T20261130-01 (TS ile aynı): korunan yol başka segmentte bir değişkene atanmış ve yorumlayıcı onu ortamdan (`os.environ`, `ENVIRON`, `process.env`, `$ENV`) ya da `$VAR` ile okuyor
+            if (interp || heredoc_interp) && !prot_vars.is_empty() {
+                static ENV_ACCESS: OnceLock<Regex> = OnceLock::new();
+                let env_hit = re(&ENV_ACCESS, r"environ|⟨b⟩env⟨b⟩|getenv").is_match(&folded_clean.to_ascii_lowercase());
+                if env_hit || prot_vars.iter().any(|n| mentions_var(&seg, n)) {
+                    return Ok(Some(format!("{} (değişken dolaylaması: korunan yol bir değişkene atanıp yorumlayıcıda okunuyor)", WHY)));
+                }
+            }
             let prog_frag_on = interp && !write_tool && !heredoc_interp;
             let rs = if prog_frag_on { interp_read_scan(&clean, &raw, &folded_clean, &interp_cmd) } else { None };
             let scan: &str = rs.as_ref().map(|r| r.0.as_str()).unwrap_or(&clean);
@@ -681,6 +712,41 @@ fn interp_re() -> &'static Regex {
     re(&R, INTERP_SRC)
 }
 
+/// `$NAME` / `${NAME` anması (TS `\$\{?NAME(?![\w])`).
+fn mentions_var(seg: &str, n: &str) -> bool {
+    for pre in [format!("${n}"), format!("${{{n}")] {
+        let mut from = 0usize;
+        while let Some(p) = seg[from..].find(&pre) {
+            let e = from + p + pre.len();
+            if !seg[e..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return true;
+            }
+            from += p + 1;
+        }
+    }
+    false
+}
+
+/// mode-guard.ts `interpName`: ilk eşleşen yorumlayıcı adı (küçük harf).
+fn interp_name(folded_clean: &str) -> String {
+    interp_re().captures(folded_clean).and_then(|c| c.get(1)).map(|m| m.as_str().to_lowercase()).unwrap_or_default()
+}
+
+/// mode-guard.ts `preloads`: ön yükleme bayrakları — node `-r`/`--require`/`--import`/`--loader`/`--experimental-loader`, perl `-M`/`-I` (paketli dahil), ruby `-r`/`-I`.
+fn preloads(ws: &[(String, bool)], name: &str) -> bool {
+    static PERL: OnceLock<Regex> = OnceLock::new();
+    let flags = ws.iter().map(|x| x.0.as_str()).filter(|w| w.starts_with('-'));
+    if name.starts_with("node") {
+        flags.into_iter().any(|f| f == "-r" || ["--require", "--import", "--loader", "--experimental-loader"].iter().any(|l| f == *l || f.starts_with(&format!("{l}="))))
+    } else if name.starts_with("perl") {
+        flags.into_iter().any(|f| re(&PERL, r"^-[A-Za-z0-9]*[IM]").is_match(f))
+    } else if name == "ruby" {
+        flags.into_iter().any(|f| f.starts_with("-r") || f.starts_with("-I"))
+    } else {
+        false
+    }
+}
+
 /// mode-guard.ts `interpKind`: awk | perl | ruby | other.
 fn interp_kind(folded_clean: &str) -> &'static str {
     let n = interp_re().captures(folded_clean).and_then(|c| c.get(1)).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
@@ -697,6 +763,11 @@ fn interp_kind(folded_clean: &str) -> &'static str {
 
 /// mode-guard.ts `shWords`: segmenti kabuk gibi sözcüklere böler; tırnaklar kalkar (`.1`: sözcükte tırnak vardı); tırnaksız `<`/`>` yönlendirmeleri ve hedef sözcükleri atılır.
 fn sh_words(raw: &str) -> Vec<(String, bool)> {
+    sh_words_ins(raw, None)
+}
+
+/// `ins`: tırnaksız düz `< dosya` (stdin) yönlendirmesi hedefleri (`<<`, `<<<`, `<>`, `<&`, `<(` değil) buraya eklenir (TS `shWords(raw, ins)`).
+fn sh_words_ins(raw: &str, mut ins: Option<&mut Vec<String>>) -> Vec<(String, bool)> {
     static CONT: OnceLock<Regex> = OnceLock::new();
     struct St {
         out: Vec<(String, bool)>,
@@ -704,12 +775,18 @@ fn sh_words(raw: &str) -> Vec<(String, bool)> {
         has: bool,
         q: bool,
         skip: bool,
+        in_rd: bool,
+        ins: Vec<String>,
     }
     impl St {
         fn flush(&mut self) {
             if self.has {
                 if self.skip {
+                    if self.in_rd {
+                        self.ins.push(self.cur.clone());
+                    }
                     self.skip = false;
+                    self.in_rd = false;
                 } else {
                     self.out.push((self.cur.clone(), self.q));
                 }
@@ -721,7 +798,7 @@ fn sh_words(raw: &str) -> Vec<(String, bool)> {
     }
     let c = re(&CONT, r"\\\r?\n").replace_all(raw, "").into_owned();
     let ch: Vec<char> = c.chars().collect();
-    let mut st = St { out: Vec::new(), cur: String::new(), has: false, q: false, skip: false };
+    let mut st = St { out: Vec::new(), cur: String::new(), has: false, q: false, skip: false, in_rd: false, ins: Vec::new() };
     let mut quote: Option<char> = None;
     let mut i = 0usize;
     while i < ch.len() {
@@ -767,10 +844,12 @@ fn sh_words(raw: &str) -> Vec<(String, bool)> {
                 st.has = false; // fd numarası (`2>err`)
             }
             st.flush();
+            let plain_in = x == '<' && !matches!(ch.get(i + 1), Some('<' | '>' | '&' | '('));
             while matches!(ch.get(i + 1), Some('<') | Some('>')) {
                 i += 1;
             }
             st.skip = true;
+            st.in_rd = plain_in;
             i += 1;
             continue;
         }
@@ -779,6 +858,9 @@ fn sh_words(raw: &str) -> Vec<(String, bool)> {
         i += 1;
     }
     st.flush();
+    if let Some(v) = ins.as_mut() {
+        v.extend(st.ins.iter().cloned());
+    }
     st.out
 }
 
@@ -806,6 +888,36 @@ fn bracket_parts(t: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+/// mode-guard.ts `safeProg`: satır içi programdaki zararsız `$`/`>` ayıklanır — awk/perl alan başvurusu (`$1`, `$NF`, `$F[0]`, `$_`) ve awk karşılaştırması (programda `print` yoksa ya da tüm `>` ilk `{`ten önceyse).
+fn safe_prog(prog: &str, kind: &str) -> String {
+    static AWK_F: OnceLock<Regex> = OnceLock::new();
+    static PERL_F: OnceLock<Regex> = OnceLock::new();
+    let mut p = if kind == "awk" {
+        // `$NF` ardından kelime karakteri yok (TS `NF(?![\w])`); `\w` ASCII
+        re(&AWK_F, r"\$(?:[0-9]+|NF)").replace_all(prog, |c: &regex::Captures| {
+            let m = c.get(0).unwrap();
+            let after = prog[m.end()..].chars().next();
+            if m.as_str() == "$NF" && after.is_some_and(|a| a.is_ascii_alphanumeric() || a == '_') { m.as_str().to_string() } else { " ".to_string() }
+        }).into_owned()
+    } else {
+        re(&PERL_F, r"\$(?:[0-9]+|_|F\[)").replace_all(prog, |c: &regex::Captures| {
+            let m = c.get(0).unwrap();
+            let s = m.as_str();
+            let after = prog[m.end()..].chars().next();
+            if s == "$_" && after.is_some_and(|a| a.is_ascii_alphanumeric() || a == '_') { s.to_string() } else if s == "$F[" { "[".to_string() } else { " ".to_string() }
+        }).into_owned()
+    };
+    if kind == "awk" {
+        let (gt, f) = (p.rfind('>'), p.find('{'));
+        if let Some(g) = gt {
+            if !p.to_ascii_lowercase().contains("print") || f.is_some_and(|f| g < f) {
+                p = p.replace('>', " ");
+            }
+        }
+    }
+    p
 }
 
 /// mode-guard.ts `operandReads`: awk/perl satır içi program + dosya işleneni (`awk '/x/{print}' P`, `perl -ne '…' P`): program yazamıyorsa işlenenler okumadır.
@@ -856,7 +968,7 @@ fn operand_reads(raw: &str, kind: &str) -> Option<HashSet<String>> {
         }
         prog = p;
     }
-    let prog = prog?;
+    let prog = safe_prog(&prog?, kind);
     let bad = re(&PROG_BAD, r"[>|`$]|&⟨s⟩*\{|::|⟨b⟩system⟨b⟩|⟨b⟩getline⟨b⟩|@|⟨b⟩(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|readpipe|shift|pop|argv|env|environ|print⟨s⟩*\{|printf⟨s⟩*\{)⟨b⟩");
     if bad.is_match(&prog.to_ascii_lowercase()) {
         return None;
@@ -908,6 +1020,7 @@ fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str
             format!(r"{lb}open\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?(?:,⟨s⟩*encoding⟨s⟩*=⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*)?\)"),
             format!(r"{lb}path\(⟨s⟩*{q}{p}{q}⟨s⟩*\)\.read_(?:text|bytes)\(⟨s⟩*\)"),
             format!(r#"{lb}(?:fs\.|require\(["']fs["']\)\.)?(?:readfilesync|existssync|statsync|readdirsync)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"#),
+            format!(r#"{lb}(?:fs\.|require\(["']fs["']\)\.)?readfilesync\(⟨s⟩*0⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"#), // node: readFileSync(0[, 'enc']) = stdin okuması
             format!(r"{lb}file\.(?:read|readlines|foreach|exist\?|open)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?\)"),
             format!(r"{lb}open⟨s⟩*\(⟨s⟩*[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*\)"),
             format!(r"{lb}open⟨s⟩+[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*;"),
@@ -934,14 +1047,44 @@ fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str
     // artakalan program yolu başka çağrıya taşıyabilir (mode-guard.ts READ_RESIDUE)
     static RESIDUE: OnceLock<Regex> = OnceLock::new();
     static WS_SPLIT_R: OnceLock<Regex> = OnceLock::new();
-    let drop = operand_reads(raw, kind).unwrap_or_default();
+    let mut ins: Vec<String> = Vec::new();
+    let ws = sh_words_ins(raw, Some(&mut ins));
+    static PROG_FLAG: OnceLock<Regex> = OnceLock::new();
+    // yorumlayıcıda program bayrağı: stdin veri (program `-c`/`-e`ten gelir; aksi halde stdin program olurdu); awk'ta program konumsal
+    let prog_flag = kind == "awk" || ws.iter().any(|x| !x.1 && re(&PROG_FLAG, r"^(?:-[A-Za-z]*[ceE]|--(?:eval|print))$").is_match(&x.0));
+    if preloads(&ws, &interp_name(folded_clean)) {
+        return None; // ön yükleme (`node -r`, `perl -M`/`-I`, `ruby -r`): kanca betiği programın okuduğu dosyayı değiştirebilir
+    }
+    let mut drop = operand_reads(raw, kind).unwrap_or_default();
+    if prog_flag {
+        // `python3 -c '…' < korunan`: stdin yönlendirmesi okumadır. Yalnız yönlendirme biçimi (`< yol`) silinir; programın içindeki aynı yol anması kalır ve denetlenir (TS ile aynı)
+        for x in &ins {
+            let r = Regex::new(&js_re(&format!(r"<⟨s⟩*{}(?:[⟨WS⟩;&|<>()]|$)", regex::escape(x)))).expect("yönlendirme regex");
+            let mut out = String::with_capacity(text.len());
+            let mut last = 0usize;
+            for m in r.find_iter(&text) {
+                let tail = text[m.start()..m.end()].chars().last().filter(|c| ";&|<>()".contains(*c) || crate::text::is_js_ws(*c)); // `$` ile biten eşleşmede terminatör yok
+                out.push_str(&text[last..m.start()]);
+                out.push(' ');
+                if let Some(c) = tail {
+                    out.push(c); // bitiş karakteri ileri bakış gibi korunur
+                }
+                last = m.end();
+            }
+            out.push_str(&text[last..]);
+            text = out;
+        }
+    }
     let residue: String = if drop.is_empty() {
         text.clone()
     } else {
         // işlenen yolları (tam belirteç eşleşmesi) artık denetimine girmez (TS: `split(/\s+/).filter(!drop.has).join(" ")`)
         re(&WS_SPLIT_R, r"⟨s⟩+").split(&text).filter(|x| !drop.contains(*x)).collect::<Vec<_>>().join(" ")
     };
-    if re(&RESIDUE, r"open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|⟨b⟩path⟨s⟩*\(|read_(?:text|bytes)|\.name⟨b⟩|\.path⟨b⟩|\.fileno|⟨b⟩shift⟨b⟩|⟨b⟩pop⟨b⟩|readpipe|⟨b⟩delete⟨b⟩|⟨b⟩arg[vc0]|\$0|to_path|attrgetter|fileio|fileutils").is_match(&fold(&residue).to_ascii_lowercase()) {
+    if re(&RESIDUE, r"open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|⟨b⟩path⟨s⟩*\(|read_(?:text|bytes)|\.name⟨b⟩|\.path⟨b⟩|\.fileno|⟨b⟩shift⟨b⟩|⟨b⟩pop⟨b⟩|readpipe|⟨b⟩delete⟨b⟩|⟨b⟩arg[vc0]|\$0|to_path|attrgetter|fileio|fileutils").is_match(&{
+        let f = fold(&residue).to_ascii_lowercase();
+        if kind == "awk" { f.replace("$0", " ") } else { f } // awk'ta `$0` kayıt metnidir, betik adı değil
+    }) {
         return None;
     }
     Some((text, drop))

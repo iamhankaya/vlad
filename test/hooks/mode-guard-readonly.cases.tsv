@@ -1,6 +1,46 @@
 # F-vlad-350 karşıt-girdi tablosu: `allow` = salt okuma/anma, kanca geçirmeli; `deny` = aynı metin + yazma göstergesi, ret zorunlu.
 # Biçim: <allow|deny> TAB <sınıf> TAB <komut>. Yer tutucular: $KB (kb dizini), $VH (vladHome), $CWD (çalışan worktree), $SC (geçici scratchpad). `⏎` = satır sonu.
 # Tüketiciler: test/hooks/mode-guard-readonly.test.ts (TS) ve native/push-guard/src/mode_guard.rs `readonly_table` (Rust). Gerçek örnekler: kb/logs/denials.jsonl (görev ID'si sınıf sütununda).
+# ---- tur 7 (T20261130-01: T20261129-06 bulguları 1–5): iç içe `[`, awk/perl `$N`/`>`, stdin yönlendirmesi, değişken dolaylaması, ön yükleme ----
+allow	br-t7	python3 -c "print([x[0] for x in d])"
+allow	br-t7	node -e "console.log(a[b[0]])"
+allow	br-t7	node -e "const m=[[1,2],[3,4]];console.log(m[1][0])"
+deny	br-t7	node -e "const m=[[1,2]];require('fs').writeFileSync('$KB/mode.json',String(m[0][0]))"
+deny	br-t7	python3 -c "x=[[1]];open('$KB/mode.json','w').write(str(x[0][0]))"
+deny	br-t7	python3 -c "print([x[0] for x in d])" > $KB/mode.json
+allow	aw-t7	awk '{print $1}' $KB/mode.json
+allow	aw-t7	awk '$3 > 5' $KB/tasks/x.md
+allow	aw-t7	awk 'NR>1{print $2}' $KB/tasks/x.md
+allow	aw-t7	gawk '/x/{print NR": "$0}' $KB/tasks/T1.md
+allow	aw-t7	perl -lane 'print $F[0]' $KB/tasks/T1.md
+deny	aw-t7	awk '{print $1 > "$KB/mode.json"}' $SC/a
+deny	aw-t7	awk '$1 > 2 {print $1 > "$KB/mode.json"}' $SC/a
+deny	aw-t7	awk 'NR>1{print $2 >> "$KB/mode.json"}' $SC/a
+deny	aw-t7	awk 'BEGIN{printf "x" > "$KB/mode.json"}'
+deny	aw-t7	awk '$1 > 2 {system("cp $SC/a $KB/mode.json")}' $SC/a
+deny	aw-t7	awk '{print $1 | "tee $KB/mode.json"}' $SC/a
+deny	aw-t7	perl -lane 'print $ENV{X}' $KB/tasks/T1.md
+deny	aw-t7	perl -lane 'print $F[0] > $KB/mode.json' $SC/a
+allow	in-t7	python3 -c "import json,sys;print(json.load(sys.stdin))" < $KB/mode.json
+allow	in-t7	node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')))" < $KB/mode.json
+deny	in-t7	python3 < $KB/mode.json
+deny	in-t7	python3 -c "print('$KB/mode.json')" < $KB/mode.json
+deny	in-t7	python3 -c "import sys;open('$KB/mode.json','w').write(sys.stdin.read())" < $SC/a
+deny	in-t7	node -e "require('fs').writeFileSync('$KB/mode.json',require('fs').readFileSync(0,'utf8'))" < $SC/a
+deny	in-t7	python3 -c "print(1)" <<< $KB/mode.json
+allow	var-t7	K=$SC/a; python3 -c "import os;print(os.environ['K'])"
+deny	var-t7	K=$KB/mode.json; python3 -c "import os;print(os.environ['K'])"
+deny	var-t7	export K=$KB/mode.json; ruby -e 'puts File.read(ENV["K"])'
+deny	var-t7	export K=$KB/mode.json; perl -e 'open(F,$ENV{K})'
+deny	var-t7	K=$KB/mode.json; python3 -c "import sys;print(open(sys.argv[1]).read())" $K
+deny	var-t7	export K=${KB}/mode.json; node -e "console.log(process.env.K)"
+deny	pre-t7	node -r $SC/hook.js -e "require('fs').readFileSync('$KB/mode.json','utf8')"
+deny	pre-t7	node --require $SC/hook.js -e "require('fs').readFileSync('$KB/mode.json','utf8')"
+deny	pre-t7	perl -MHook -e 'open(F,"<","$KB/mode.json")'
+deny	pre-t7	perl -I$SC -e 'open(F,"<","$KB/mode.json")'
+deny	pre-t7	ruby -I $SC -e "File.read('$KB/mode.json')"
+allow	pre-t7	node -e "console.log(require('fs').readFileSync('$KB/mode.json','utf8'))"
+allow	pre-t7	perl -e 'open(F,"<","$KB/mode.json"); print <F>'
 # ---- tur 4 (K1/K2 kör yeniden inceleme B1–B9): eski ret → yeni geçer ve yazar biçimleri ----
 deny	rv4-b1	cp -R ../main/.claude .
 deny	rv4-b1	cp -R $SC/fake/.claude $CWD/

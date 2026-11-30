@@ -20,6 +20,9 @@ pub fn check_worker_push(command: &str, own_id: Option<&str>) -> Option<&'static
     let joined = re(&CONT, r"\\\r?\n").replace_all(command, ""); // satır devamı: bash birleştirir
     let c = js_trim(&joined);
     let bare: String = c.chars().filter(|ch| !matches!(ch, '"' | '\'' | '\\')).collect();
+    // T20261130-01 (TS ile aynı): `push-guard` (dizin/dosya/ileti adı) push sözcüğü değildir; `\bpush\b` tireyi sınır sayıp bunları yakalıyordu
+    static PG_NAME: OnceLock<Regex> = OnceLock::new();
+    let bare = re(&PG_NAME, "⟨b⟩(?i-u:push-guard)⟨b⟩").replace_all(&bare, "pg").into_owned();
     // F-vlad-405: TS `/\bgit\b/i` (non-unicode /i yalnız ASCII katlar = `(?i-u:…)`)
     if !re(&GIT, "⟨b⟩(?i-u:git)⟨b⟩").is_match(&bare) || !re(&PUSH, "⟨b⟩(?i-u:push)⟨b⟩").is_match(&bare) {
         return None;
@@ -81,6 +84,19 @@ mod tests {
             "git commit -m \"fix; git push guard\"".into(), "git log --grep='git push'".into(),
         ] {
             assert!(check_worker_push(&cmd, Some(ID)).is_some(), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn push_guard_name_is_not_push() {
+        // T20261130-01: `push-guard` yol/dosya/ileti adı push sözcüğü değildir (TS test/hooks/push-guard.test.ts ile aynı vakalar)
+        for cmd in ["git add native/push-guard/src/mode_guard.rs", "git log --oneline -- src/hooks/push-guard.ts", "git status --short src/hooks/push-guard-hook.ts", "git commit -m \"fix: push-guard\"",
+            "git diff --stat && node scripts/push-guard-diff.mjs --count 10", "git --version; node scripts/push-guard-diff.mjs", "git add Push-Guard/x"] {
+            assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
+        }
+        for cmd in ["git push origin main", "git add native/push-guard/x && git push -f origin main", "git commit -m \"push-guard\"; git push origin main", "git -c alias.push-guard=push push-guard origin main",
+            "git config alias.pg push", "git push-guard; git push origin +main", "git push -guard origin main"] {
+            assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
         }
     }
 
