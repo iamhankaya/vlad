@@ -68,20 +68,37 @@ function configScope(t: string[], from: number, sep: (x: string) => boolean): 0 
   let end = from;
   while (end < t.length && !sep(t[end]) && binOf(t[end]) !== "git") end++; // sonraki `git` kendi turunda taranır → doğrusal
   const pos: string[] = [];
-  let rename = false, full = false;
+  let rename = false, full = false, opts = true, dynWords = 0, lastPosDyn = false;
   for (let k = from; k < end; k++) {
     const a = t[k], l = lowerAscii(a);
     if (PUSH_KEY.test(l)) full = true;
     if (l === "rename-section" || (l.length >= 5 && "--rename-section".startsWith(l))) rename = true; // parse-options tekil önek kabul eder (`--ren`)
     const r = redirect(a);
-    if (r === 2) { k++; continue; }
-    if (r === 1 || a.startsWith("-")) continue;
+    if (r === 2) { k++; continue; } // yönlendirme hedefi argv'ye girmez
+    if (r === 1) continue;
+    if (DYN.test(a)) dynWords++; // seçenek, seçenek argümanı ya da konumsal: sözcük bölünmesi konumu kaydırabilir
+    if (opts && a === "--") { opts = false; continue; }
+    if (opts && cfgValOpt(a)) { if (k + 1 < end && DYN.test(t[k + 1]!)) dynWords++; k++; continue; } // değer alan seçeneğin argümanı anahtar değildir (`-f x`, `--typ path`)
+    if (opts && a.startsWith("-")) continue;
     pos.push(a);
+    lastPosDyn = DYN.test(a);
   }
   if (rename && pos.some((p) => p !== "rename-section" && (PUSH_SECTION.test(lowerAscii(p)) || DYN.test(p)))) return 2;
   if (full) return 1;
-  for (let i = 0; i < Math.max(1, pos.length - 1) && i < pos.length; i++) if (DYN.test(pos[i])) return 1;
+  // tur 2: hafif kapsam yalnız anahtar konumu (fiil sonrası ilk konumsal) statikse ve tek dinamik sözcük son konumsal (değer) ise
+  const ki = pos.length > 0 && CFG_SUB.has(pos[0]!) ? 1 : 0;
+  if (ki < pos.length && DYN.test(pos[ki]!)) return 1;
+  if (dynWords > (lastPosDyn ? 1 : 0)) return 1;
   return 0;
+}
+/** `git config` fiilleri (git ≥ 2.46): anahtar konumu bunlardan sonraki ilk konumsaldır. */
+const CFG_SUB = new Set(["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool", "get-regexp", "get-urlmatch"]);
+/** Sonraki sözcüğü değer olarak alan seçenek: `-f`/`-t` ya da `--file|type|default|comment|blob|value|url` (parse-options tekil öneki dahil, `=` yoksa). */
+function cfgValOpt(a: string): boolean {
+  if (a === "-f" || a === "-t") return true;
+  if (!a.startsWith("--") || a.includes("=") || a.length < 4) return false;
+  const p = lowerAscii(a.slice(2));
+  return ["file", "type", "default", "comment", "blob", "value", "url"].some((n) => n.startsWith(p));
 }
 function scanTokens(t: string[], depth: number): boolean {
   const hasXargs = t.some((x) => binOf(x) === "xargs");

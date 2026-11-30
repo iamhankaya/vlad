@@ -169,7 +169,8 @@ fn config_scope(t: &[String]) -> u8 {
     let end = t.iter().position(|x| is_sep(x) || bin_of(x) == "git").unwrap_or(t.len()); // sonraki `git` kendi turunda taranır → doğrusal
     let args = &t[..end];
     let mut pos: Vec<&str> = Vec::new();
-    let (mut rename, mut full) = (false, false);
+    let (mut rename, mut full, mut opts, mut last_pos_dyn) = (false, false, true, false);
+    let mut dyn_words = 0usize;
     let mut k = 0;
     while k < args.len() {
         let a = args[k].as_str();
@@ -178,17 +179,41 @@ fn config_scope(t: &[String]) -> u8 {
         if l == "rename-section" || (l.len() >= 5 && "--rename-section".starts_with(l.as_str())) { rename = true; } // parse-options tekil önek kabul eder
         let r = redirect(a);
         if r == 2 {
-            k += 2;
+            k += 2; // yönlendirme hedefi argv'ye girmez
             continue;
         }
         k += 1;
-        if r == 1 || a.starts_with('-') { continue; }
+        if r == 1 { continue; }
+        if is_dyn(a) { dyn_words += 1; } // seçenek, seçenek argümanı ya da konumsal: sözcük bölünmesi konumu kaydırabilir
+        if opts && a == "--" {
+            opts = false;
+            continue;
+        }
+        if opts && cfg_val_opt(a) {
+            if args.get(k).is_some_and(|n| is_dyn(n)) { dyn_words += 1; }
+            k += 1; // değer alan seçeneğin argümanı anahtar değildir (`-f x`, `--typ path`)
+            continue;
+        }
+        if opts && a.starts_with('-') { continue; }
         pos.push(a);
+        last_pos_dyn = is_dyn(a);
     }
     if rename && pos.iter().any(|p| *p != "rename-section" && (is_push_section(&p.to_ascii_lowercase()) || is_dyn(p))) { return 2; }
     if full { return 1; }
-    if pos.iter().take(pos.len().saturating_sub(1).max(1)).any(|p| is_dyn(p)) { return 1; }
+    // tur 2 (TS ile aynı): hafif kapsam yalnız anahtar konumu statikse ve tek dinamik sözcük son konumsal (değer) ise
+    let ki = usize::from(pos.first().is_some_and(|p| CFG_SUB.contains(p)));
+    if pos.get(ki).is_some_and(|p| is_dyn(p)) { return 1; }
+    if dyn_words > usize::from(last_pos_dyn) { return 1; }
     0
+}
+/// `git config` fiilleri (TS `CFG_SUB`).
+const CFG_SUB: [&str; 11] = ["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool", "get-regexp", "get-urlmatch"];
+/// Sonraki sözcüğü değer olarak alan seçenek (TS `cfgValOpt`; parse-options tekil öneki dahil, `=` yoksa).
+fn cfg_val_opt(a: &str) -> bool {
+    if a == "-f" || a == "-t" { return true; }
+    if !a.starts_with("--") || a.contains('=') || a.chars().count() < 4 { return false; }
+    let p = a[2..].to_ascii_lowercase();
+    ["file", "type", "default", "comment", "blob", "value", "url"].iter().any(|n| n.starts_with(p.as_str()))
 }
 
 fn scan_tokens(t: &[String], depth: u32) -> bool {
@@ -435,7 +460,8 @@ mod tests {
     fn config_value_scan_only_push_keys() {
         // T20261130-03 R2 (TS test/hooks/push-guard.test.ts ile aynı)
         for cmd in ["git config x \"$(git config y)\"", "git config user.name \"$(git config user.email)\"", "git config --global user.name `whoami`", "git config --get user.name \"$(echo x)\"",
-            "git config x \"$(git config y)\" 2>&1", "git config -f x core.y \"$(git config z)\"", "git config set user.name \"$(id -un)\"", "git config --rename-section old new", "git config --remove-section alias"] {
+            "git config x \"$(git config y)\" 2>&1", "git config -f x core.y \"$(git config z)\"", "git config set user.name \"$(id -un)\"", "git config --rename-section old new", "git config --remove-section alias",
+            "git config x.y $KV", "git config --global user.name $N", "git config -- x $KV", "git config branch.x.merge \"$u\"", "git config x 2> $f"] {
             assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
         }
         for cmd in ["git config alias.p '!git push'", "git config --global alias.p '!git push origin main'", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git config alias.sp \"$(echo send-pack)\"",
@@ -446,6 +472,11 @@ mod tests {
             "git config --comm c \"$(echo alias.sp)\" send-pack", "git config -t path $k send-pack", "git config $(echo alias.sp send-pack)",
             "git config --rename-section x alias", "git config rename-section x Alias", "git config --rename-section x $s", "git config rename-section x url.y",
             "git config credential.helper '!git send-pack origin main'", "git config core.pager '$(echo git) send-pack origin main'", "git config core.sshCommand '`echo git` send-pack origin main'",
+            // tur 2 (kör inceleme): son konumsal dinamik, öncesinde gerçek statik anahtar yok
+            "git config set $(printf 'alias.%s %s-pack' sp send)", "git config -f .git/config $(printf 'alias.%s %s-pack' sp send)", "git config --type path $(printf 'alias.%s %s-pack' sp send)",
+            "git config --comment c $(printf 'alias.%s %s-pack' sp send)", "git config --default d $(printf 'alias.%s %s-pack' sp send)", "git config set --local $(printf 'alias.%s %s-pack' sp send)",
+            "git config set $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi .git/config $(cat k.txt)", "git config --val v $(cat k.txt)", "git config --blob b $(cat k.txt)",
+            "git config --type $v alias", "git config -f $(printf '.git/config alias.sp send-pack') x", "git config -- x.y $(cat k) z",
             "git config x.sp send-pack", "git config x.sp '!git send-pack origin main'"] {
             assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
         }

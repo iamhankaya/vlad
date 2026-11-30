@@ -19,6 +19,9 @@ pub const WHY: &str = "çalışan oturumu mod/koruma yazamaz: gece-bekçi modunu
 const SETTINGS: [&str; 2] = ["settings.json", "settings.local.json"];
 /// F-vlad-426: olası cwd adayı üst sınırı (başlangıç dahil; TS `MAX_CWD_CANDIDATES`). Her yazıcı belirteç her adaya karşı denetlenir (aday × belirteç).
 const MAX_CWD_CANDIDATES: usize = 8;
+/// T20261130-03 tur 2: yol bileşen üst sınırı (TS `MAX_PATH_SEGMENTS`); aşımda ret (yığın/çerçeve sınırına bırakılmaz).
+const MAX_PATH_SEGMENTS: usize = 256;
+const PATH_TOO_DEEP: &str = "\0path-too-deep";
 
 fn re(cell: &'static OnceLock<Regex>, src: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(&js_re(src)).expect("statik regex"))
@@ -135,6 +138,8 @@ pub struct Guard<'a> {
     frames: Cell<u32>,
     /// F-vlad-426: çağrı boyunca (belirteç, aday cwd) yol denetimi sayısı (TS `pathChecks`)
     checks: Cell<u32>,
+    /// T20261130-03 tur 2: `glob_reaches_secret` sonucu sözcük başına bir kez (TS memo `\0glob\0` anahtarı)
+    globs: RefCell<HashMap<String, bool>>,
 }
 /// F-vlad-426: tek çağrıda en çok (belirteç × aday cwd) yol denetimi (TS `PATH_CHECK_BUDGET`); aşılırsa ret (zaman aşımı fail-open yerine).
 const PATH_CHECK_BUDGET: u32 = 12_000;
@@ -157,7 +162,7 @@ pub const MAX_REAL_FRAMES: u32 = 2000;
 
 impl<'a> Guard<'a> {
     pub fn new(kb: Option<&'a str>, vlad_home: Option<&'a str>, cwd: Option<&'a str>) -> Self {
-        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0), checks: Cell::new(0) }
+        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0), checks: Cell::new(0), globs: RefCell::new(HashMap::new()) }
     }
     /// Yol denetimi bütçesi: true = aşıldı (ret).
     fn over_budget(&self) -> bool {
@@ -196,6 +201,9 @@ impl<'a> Guard<'a> {
 
     fn real_frame(&self, p: &str, depth: u32) -> R<String> {
         let abs = resolve(&[p])?;
+        if abs.bytes().filter(|&b| b == b'/' || b == b'\\').count() > MAX_PATH_SEGMENTS {
+            return Err(PATH_TOO_DEEP.into()); // check_worker_mode'da ret (TS PathTooDeep)
+        }
         if depth == 0 {
             if let Some(h) = self.memo.borrow().get(&abs) {
                 return Ok(h.clone());
@@ -357,7 +365,7 @@ impl<'a> Guard<'a> {
         // F-vlad-350 (mode-guard.ts `foldedCmd`): yorumlayıcı yazma göstergeleri komutun tamamında, APFS katlı + ASCII küçük harf (TS `/i`); `std(out|err).write` göstergeden önce silinir
         let lowered = fold(cmd).to_ascii_lowercase();
         let interp_cmd = re(&STD_WRITE, r"(?:process|sys)\.std(?:out|err)\.write(⟨s⟩*\()").replace_all(&lowered, "$1").into_owned(); // TS: `(?=\s*\()` ileri bakış; `(` korunur
-        let raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
+        let mut raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
         let mode_cmd = re(
             &MODE_CMD,
             r"^(?:[A-Za-z0-9_.-]+=⟨S⟩*⟨s⟩+|(?i-u:env|command|exec|nohup|time|sudo|npx|tsx|node)⟨b⟩(?:⟨s⟩+-⟨S⟩+(?:⟨s⟩+[A-Za-z_]+)?)*⟨s⟩+)*(?:⟨S⟩*[/\\])?(?i-u:vlad|cli)(?:\.(?i-u:cmd|exe|js|mjs|ts|ps1))?(?:⟨s⟩+-⟨S⟩+)*⟨s⟩+(?i-u:mode)⟨b⟩⟨s⟩*(⟨S⟩*)",
@@ -411,6 +419,7 @@ impl<'a> Guard<'a> {
                     return Ok(Some(format!("{} (anahtar: joker gizli dizine açılabilir: {})", WHY, t)));
                 }
             }
+            raw_toks.clear(); // ham sözcükler bir kez denetlendi (segmentten bağımsız; TS ile aynı)
             // F-vlad-408/409: SEP_TOKEN virgülde böler; `{a,b}` süslü sözcükler boşlukla bölünmüş haliyle de denetlenir
             let scan_ws: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(scan).collect();
             let braced: Vec<&str> = if tools { toks.iter().copied().chain(scan_ws.iter().copied().filter(|x| !x.is_empty() && x.contains('{') && !drop_has(x))).chain(redirect_targets.iter().copied()).collect() } else { Vec::new() };
@@ -699,6 +708,15 @@ impl<'a> Guard<'a> {
         if !tok.contains(['*', '?', '[', '{']) || !re(&ROOTED, r"^\{?(?:~|\$\{?HOME\}?|/|[A-Za-z]:[\\/])").is_match(tok) {
             return Ok(false);
         }
+        if let Some(&b) = self.globs.borrow().get(tok) {
+            return Ok(b); // aynı sözcük (`~*;` × N) bir kez açılır
+        }
+        let r = self.glob_reaches_secret_uncached(tok)?;
+        self.globs.borrow_mut().insert(tok.to_string(), r);
+        Ok(r)
+    }
+
+    fn glob_reaches_secret_uncached(&self, tok: &str) -> R<bool> {
         let sd = self.sdir()?;
         let forms: Vec<Vec<String>> = [sd.clone(), self.real(&sd, 0)?]
             .iter()
@@ -739,7 +757,10 @@ impl<'a> Guard<'a> {
 
 /// `checkWorkerMode(tool, input, kbDir, {vladHome, cwd})`.
 pub fn check_worker_mode(tool: &str, input: &ToolInput, kb: Option<&str>, vlad_home: Option<&str>, cwd: Option<&str>) -> R<Option<String>> {
-    Guard::new(kb, vlad_home, cwd).check(tool, input)
+    match Guard::new(kb, vlad_home, cwd).check(tool, input) {
+        Err(e) if e == PATH_TOO_DEEP => Ok(Some(format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS))),
+        r => r,
+    }
 }
 
 /// mode-guard.ts `INTERP`: yorumlayıcı adı (komut sözcüğünün taban adı, sürüm soneki, ek yorumlayıcılar); grup 1 = ad. TS ileri bakışı `(?=\s|$)` burada tüketilir (yalnız `is_match`/ilk eşleşme kullanılır).
@@ -1629,15 +1650,17 @@ mod tests {
         let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let deep = |n: usize| format!("{}/pg-rs-yok{}", tmp.display(), "/a".repeat(n));
         let r = |t: &str, k: &str, n: usize| check_worker_mode(t, &input(&[(k, &deep(n))]), Some(KB), Some(HOME), Some("/work/wt"));
-        assert_eq!(r("Read", "file_path", 1000).unwrap(), None);
-        assert_eq!(r("Write", "file_path", 1000).unwrap(), None);
-        for n in [3000, 20000, 60000] {
-            assert!(r("Read", "file_path", n).is_err(), "Read {n}");
-            assert!(r("Write", "file_path", n).is_err(), "Write {n}");
-            assert!(r("Bash", "command", n).is_err() || r("Bash", "command", n).is_ok(), "Bash {n} düşmemeli");
+        // T20261130-03 tur 2: MAX_PATH_SEGMENTS (256) aşımı hata/catch yolu değil doğrudan ret (TS PathTooDeep ile aynı mesaj)
+        let deep_why = format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS);
+        assert_eq!(r("Read", "file_path", 200).unwrap(), None);
+        assert_eq!(r("Write", "file_path", 200).unwrap(), None);
+        for n in [300, 1000, 3000, 20000, 60000] {
+            assert_eq!(r("Read", "file_path", n).unwrap().as_deref(), Some(deep_why.as_str()), "Read {n}");
+            assert_eq!(r("Write", "file_path", n).unwrap().as_deref(), Some(deep_why.as_str()), "Write {n}");
+            assert!(r("Bash", "command", n).is_ok(), "Bash {n} düşmemeli");
         }
         let cmd = format!("ls > {}; vlad task log x", deep(20000));
-        assert!(check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(KB), Some(HOME), Some("/work/wt")).is_err());
+        assert_eq!(check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(KB), Some(HOME), Some("/work/wt")).unwrap().as_deref(), Some(deep_why.as_str()));
     }
 
     #[test]

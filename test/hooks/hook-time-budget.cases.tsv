@@ -52,6 +52,15 @@ rep	awk-segs	any	fill*awk 1 x;
 rep	rm-segs	any	fill*rm x;
 rep	ansi-c	any	echo	fill*$'a\x20b'
 rep	alias-nest	any	git -c alias.a=	fill+$(git -c alias.b=
+# ---- T20261130-03 tur 2 (kör inceleme): ham sözcük joker denetimi segment × sözcük; derin yol; derin cwd × belirteç ----
+rep	home-glob-segs	deny	5300+~*;	tee ~/.claude/settings.json
+rep	home-brace-segs	deny	1900+~/{a,b};	tee ~/.claude/settings.json
+rep	home-glob-segs-distinct	deny	1500+~/x{i}*;	tee ~/.claude/settings.json
+rep	deep-cd-abs-write	deny	cd	7000+a/	; tee /tmp/zz.md settings.json
+rep	deep-cd-rel-write	deny	cd	7000+a/	; tee x
+rep	deep-cd-read	allow	cd	7000+a/	; ls
+rep	deep-cd-7-tee	deny	cd	300+a/	;	7*cd b{i} |	tee	1400*x{i}
+rep	mid-cd-7-tee	any	cd	240+a/	;	7*cd b{i} |	tee	fill*x{i}
 # ---- rastgele üreteç ----
 frag	-	-	cd a{i} |
 frag	-	-	cd b{i} &&

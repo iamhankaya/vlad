@@ -112,6 +112,9 @@ const T03 = [
   "git config --rename-section x alias", "git config --ren x Url.y", "git config --rename-section old new", "git config --remove-section alias", "git config x.sp send-pack", `git config x.sp "$(echo send-pack)"`,
   "git config credential.helper '!git send-pack origin main'", "git config core.pager '$(echo git) send-pack origin main'", "git config --global user.name `whoami`",
   cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " echo ok", cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " tee x", cdChain(20, (i) => `cd /w/p${i} || exit 1; make;`),
+  // tur 2 (kör inceleme): config anahtar konumu, ham joker × segment, derin yol
+  "git config set $(printf 'alias.%s %s-pack' sp send)", "git config -f .git/config $(cat k.txt)", "git config --type path $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi x $(cat k)", "git config --get user.name x", "git config --type $v alias", "git config -- x.y $(cat k) z", "git config -- -t x $v", "git config x 2> $f", "git config --type=$v x",
+  "~*;".repeat(3000) + "tee ~/.claude/settings.json", "~/{a,b};".repeat(1500) + "tee x", "~*;".repeat(3000) + "echo ok", "cd " + "a/".repeat(300) + "; tee x", "cd " + "a/".repeat(300) + "; ls", "cd /" + "a/".repeat(250) + "; tee x", "tee /" + "a/".repeat(300) + "x",
 ];
 const pushCmds = [
   `git push origin vlad/${OWN}`, `git push -u origin vlad/${OWN}`, `git push --set-upstream origin vlad/${OWN} 2>&1`, `cd ${WT} && git push origin vlad/${OWN}`,
