@@ -45,7 +45,7 @@ function globHits(base: string, name: string): boolean { return globHit1(base, n
 function globHit1(base: string, name: string): boolean {
   if (!GLOB.test(base)) return base.toLowerCase() === name;
   if (base.startsWith("*")) return false; // shortcut: `*.json` / `*` (rm *.json) çalışanın kendi dosyalarıdır; baş harfi bilinen joker (mod?.json) denetlenir
-  const re = bracketLoose(base).replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, ".").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const re = bracketLoose(base).replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, ".").replace(/\[/g, "\\[").replace(/\*/g, ".*").replace(/\?/g, ".");
   try { return new RegExp(`^${re}$`, "i").test(name); } catch { return true; }
 }
 /** F-vlad-287: imzalı mod belirtecinin anahtarı (gizli dizin); hook en iyi çaba katmanı, gerçek sınır CLI'daki belirteç doğrulaması. */
@@ -108,6 +108,21 @@ const LB = String.raw`(?<![\w.$\u0080-￿])`;
 const READ_RESIDUE = /open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|\bpath\s*\(|read_(?:text|bytes)|\.name\b|\.path\b|\.fileno|\bshift\b|\bpop\b|readpipe|\bdelete\b|\barg[vc0]|\$0|to_path|attrgetter|fileio|fileutils/i;
 /** Ortam değişkeniyle yorumlayıcıya kanca/bayrak enjeksiyonu (`PERL5OPT='-M5;BEGIN{${^I}=""}'`): komutun herhangi bir yerinde ise okuma beyaz listesi geçersiz. */
 const ENV_INJECT = /(?:^|[\s;&|('"])(?:perl5opt|perl5lib|perllib|rubyopt|rubylib|node_options|pythonstartup|pythonpath)\s*=/i;
+/** Yorumlayıcının ortam değişkenine eriştiği kalıplar (`os.environ`, `process.env`, `ENV['K']`, `$ENV{K}`, `ENVIRON["K"]`, `getenv`). */
+const ENV_ACCESS = /environ|\benv\b|getenv/i;
+/** Segmentlerde `K=…`/`export K=…`/`env K=…`/`declare -x K=…` ile korunan yola (mode.json, settings, vlad.config, hook, kb altı, gizli dizin) atanan değişken adları. */
+function protectedVars(segs: string[], kbDir: string | null, ctx: GuardCtx): string[] {
+  const names = new Set<string>();
+  for (const s of segs) {
+    const m = /^(?:(?:export|env|declare|typeset|readonly|local)\s+(?:-\w+\s+)*)?((?:[A-Za-z_]\w*=\S*\s*)+)/i.exec(s);
+    if (!m) continue;
+    for (const a of m[1]!.matchAll(/([A-Za-z_]\w*)=(\S*)/g)) {
+      const v = a[2]!;
+      if (v && (protectedPath(v, kbDir, ctx, true) !== null || (kbDir !== null && norm(expand(v)).startsWith(norm(kbDir) + "/")))) names.add(a[1]!);
+    }
+  }
+  return [...names];
+}
 /** Kapanmamış `[` içeren belirteç (`%w[P`, `qw[P`, `d[`): önek program parçasıdır, `[` sonrası ayrı dosya adı adayıdır; kapalı `[..]` (`qw[P]`) için de içerik aday olur. */
 function bracketParts(t: string): string[] {
   const i0 = t.indexOf("[");
@@ -124,6 +139,8 @@ const READ_FORMS: RegExp[] = [
   new RegExp(String.raw`${LB}Path\(\s*${Q}${PATHW}${Q}\s*\)\.read_(?:text|bytes)\(\s*\)`, "gi"),
   // node: readFileSync/existsSync/statSync/readdirSync(P[, 'enc'|{encoding:'enc'}])
   new RegExp(String.raw`${LB}(?:fs\.|require\(["']fs["']\)\.)?(?:readFileSync|existsSync|statSync|readdirSync)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*(?:${Q}[\w-]+${Q}|\{\s*encoding\s*:\s*${Q}[\w-]+${Q}\s*\})\s*)?\)`, "gi"),
+  // node: readFileSync(0[, 'enc'|{encoding:'enc'}]) = stdin (fd 0) okuması
+  new RegExp(String.raw`${LB}(?:fs\.|require\(["']fs["']\)\.)?readFileSync\(\s*0\s*(?:,\s*(?:${Q}[\w-]+${Q}|\{\s*encoding\s*:\s*${Q}[\w-]+${Q}\s*\})\s*)?\)`, "gi"),
   // ruby: File.read/readlines/foreach/exist?(P) ; File.open(P[, 'r']) ; open(P)
   new RegExp(String.raw`${LB}File\.(?:read|readlines|foreach|exist\?|open)\(\s*${Q}${PATHW}${Q}\s*(?:,\s*${Q}r[bt]?${Q}\s*)?\)`, "gi"),
   // perl: open(F,'<',P) ; open(F,'<P') ; open(F,P) / open F, P; (kipsiz iki bağımsız değişken: okuma)
@@ -132,9 +149,9 @@ const READ_FORMS: RegExp[] = [
 ];
 interface Word { w: string; q: boolean }
 /** Segmenti kabuk gibi sözcüklere böler: tırnaklar kalkar (`q`: sözcükte tırnak vardı); tırnaksız `<`/`>` yönlendirmeleri ve hedef sözcükleri atılır. */
-function shWords(raw: string): Word[] {
-  const out: Word[] = []; let cur = "", has = false, q = false, quote: string | null = null, skip = false;
-  const flush = (): void => { if (has) { if (skip) skip = false; else out.push({ w: cur, q }); } cur = ""; has = false; q = false; };
+function shWords(raw: string, ins?: string[]): Word[] {
+  const out: Word[] = []; let cur = "", has = false, q = false, quote: string | null = null, skip = false, inRd = false;
+  const flush = (): void => { if (has) { if (skip) { if (inRd) ins?.push(cur); skip = false; inRd = false; } else out.push({ w: cur, q }); } cur = ""; has = false; q = false; };
   const c = raw.replace(/\\\r?\n/g, "");
   for (let i = 0; i < c.length; i++) {
     const ch = c[i]!;
@@ -149,19 +166,40 @@ function shWords(raw: string): Word[] {
     if (ch === "<" || ch === ">") {
       if (has && !q && /^[0-9]+$/.test(cur)) { cur = ""; has = false; } // fd numarası (`2>err`)
       flush();
+      const n1 = c[i + 1];
+      const plainIn = ch === "<" && n1 !== "<" && n1 !== ">" && n1 !== "&" && n1 !== "("; // `< dosya` (stdin); `<<`, `<<<`, `<>`, `<&`, `<(…)` değil
       while (c[i + 1] === "<" || c[i + 1] === ">") i++;
-      skip = true; continue;
+      skip = true; inRd = plainIn; continue;
     }
     cur += ch; has = true;
   }
   flush();
   return out;
 }
+const interpName = (foldedClean: string): string => (INTERP.exec(foldedClean)?.[1] ?? "").toLowerCase();
+/** Ön yükleme bayrakları (yorumlayıcı programdan önce kullanıcı kodu yükler): node `-r`/`--require`/`--import`/`--loader`, perl `-M`/`-I`, ruby `-r`/`-I`. */
+function preloads(ws: Word[], name: string): boolean {
+  const flags = ws.map((x) => x.w).filter((w) => w.startsWith("-"));
+  if (name.startsWith("node")) return flags.some((f) => /^-r$|^--(?:require|import|loader|experimental-loader)(?:=|$)/.test(f));
+  if (name.startsWith("perl")) return flags.some((f) => /^-[A-Za-z0-9]*[IM]/.test(f));
+  if (name === "ruby") return flags.some((f) => /^-[rI]/.test(f));
+  return false;
+}
 /** Yorumlayıcı adının türü: awk | perl | ruby | other (ilk eşleşen sözcük). */
 function interpKind(foldedClean: string): string {
   const m = INTERP.exec(foldedClean);
   const n = (m?.[1] ?? "").toLowerCase();
   return n.endsWith("awk") ? "awk" : n.startsWith("perl") ? "perl" : n === "ruby" ? "ruby" : "other";
+}
+/**
+ * F-vlad-350 (T20261130-01): satır içi programdaki zararsız `$`/`>` kullanımları ayıklanır (yanlış pozitif): awk/perl alan başvurusu (`$1`, `$NF`, `$F[0]`, `$_`) ve awk karşılaştırması
+ * (`$3 > 5`, `NR>1{…}`). awk'ta `>` yalnız `print`/`printf` içinde yönlendirmedir: programda `print` yoksa ya da tüm `>` ilk `{`ten önceyse (desen kısmı) karşılaştırmadır;
+ * `print` eylemi hep bir `{` bloğundadır, bu yüzden yönlendirme `>` ilk `{`ten sonra kalır ve reddedilir. Geri kalan `$`/`>` (perl `>`, `$ENV`, `${`, `$(…)`) eskisi gibi ret.
+ */
+function safeProg(prog: string, kind: string): string {
+  let p = prog.replace(kind === "awk" ? /\$(?:\d+|NF(?![\w]))/g : /\$(?:\d+|_(?!\w)|F(?=\[))/g, " ");
+  if (kind === "awk") { const gt = p.lastIndexOf(">"), f = p.indexOf("{"); if (gt >= 0 && (!/print/i.test(p) || (f >= 0 && gt < f))) p = p.replace(/>/g, " "); }
+  return p;
 }
 /** awk/perl satır içi program + dosya işleneni (`awk '/x/{print}' P`, `perl -ne '…' P`): program yazamıyorsa işlenenler okumadır; işlenen sözcükleri döner (null = kalıp değil). */
 function operandReads(raw: string, kind: string): Set<string> | null {
@@ -185,6 +223,7 @@ function operandReads(raw: string, kind: string): Set<string> | null {
     }
     if (!np) return null;
   }
+  if (prog !== undefined) prog = safeProg(prog, kind);
   if (prog === undefined || /[>|`$]|&\s*\{|::|\bsystem\b|\bgetline\b|@|\b(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|readpipe|shift|pop|argv|env|environ|print\s*\{|printf\s*\{)\b/i.test(prog)) return null;
   const ops = w.slice(i).map((x) => x.w);
   if (ops.length === 0 || ops.length > 64 || ops.some((x) => x.length < 3 || /^-|[=<>|;&\s]/.test(x) || x === "-")) return null; // boş/çok kısa işlenen artığı siler; çok işlenen ikinci dereceden tarama (B3/B7)
@@ -197,10 +236,16 @@ function interpReadScan(clean: string, raw: string, foldedClean: string, foldedC
   if (kind !== "other" && SHELLISH.test(foldedClean)) return null;
   if (ENV_INJECT.test(foldedCmd)) return null; // PERL5OPT/RUBYOPT/NODE_OPTIONS enjeksiyonu: komutun neresinde olursa olsun
   let text = clean;
+  const ins: string[] = [];
   for (const r of READ_FORMS) text = text.replace(r, " ");
+  const ws = shWords(raw, ins);
+  const progFlag = kind === "awk" || ws.some((x) => !x.q && /^-[A-Za-z]*[ceE]$|^--(?:eval|print)$/.test(x.w)); // yorumlayıcıda program bayrağı: stdin veri (program `-c`/`-e`ten gelir; aksi halde stdin program olurdu)
+  if (preloads(ws, interpName(foldedClean))) return null; // ön yükleme (`node -r`, `perl -M`/`-I`, `ruby -r`): kanca betiği programın okuduğu dosyayı değiştirebilir
   const drop = operandReads(raw, kind) ?? new Set<string>();
+  // `python3 -c '…' < korunan`: stdin yönlendirmesi okumadır. Yalnız yönlendirme biçimi (`< yol`) silinir; programın içindeki aynı yol anması kalır ve denetlenir
+  if (progFlag) for (const x of ins) text = text.split(new RegExp(String.raw`<\s*${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![^\s;&|<>()])`, "g")).join(" ");
   const residue = drop.size === 0 ? text : text.split(/\s+/).filter((x) => !drop.has(x)).join(" "); // işlenen yolları (tam belirteç eşleşmesi) artık denetimine girmez
-  if (READ_RESIDUE.test(fold(residue))) return null; // artakalan program yolu başka çağrıya taşıyabilir
+  if (READ_RESIDUE.test(fold(kind === "awk" ? residue.replace(/\$0/g, " ") : residue))) return null; // artakalan program yolu başka çağrıya taşıyabilir (awk'ta `$0` kayıt metnidir, betik adı değil)
   return { text, drop };
 }
 /** Ayrı değer alan uzun seçenekler (`--suffix .bak`, `--exclude x`): değer işlenen sayılmaz. */
@@ -360,7 +405,9 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
   const foldedCmd = fold(cmd).replace(STD_WRITE, "");
   const rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean);
   const heredocInterp = HEREDOC.test(cmd) && INTERP.test(fold(cmd)); // heredoc gövdesi ayrı segment: yorumlayıcı komutunun tüm segmentleri yazıcı sayılır, okuma beyaz listesi yok
-  for (const { s: seg, raw, pre, post } of segmentsEx(cmd)) {
+  const allSegs = segmentsEx(cmd);
+  const protVars = protectedVars(allSegs.map((x) => x.s), kbDir, ctx0);
+  for (const { s: seg, raw, pre, post } of allSegs) {
     if (seg === DEEP) return `${WHY} (komut ikamesi çok derin iç içe)`;
     const mm = MODE_CMD.exec(fold(seg)); // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
     if (mm && mm[1]!.toLowerCase() !== "status") return `${WHY}; yalnız \`vlad mode status\` serbest`;
@@ -370,6 +417,8 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     const writeTool = WRITE_TOOL.test(foldedClean);
     const interp = INTERP.test(foldedClean) && !READ_CMDS.test(foldedClean);
     const tools = writeTool || interp || heredocInterp;
+    // F-vlad-350 (T20261130-01): korunan yol başka segmentte bir değişkene atanmış ve yorumlayıcı onu ortamdan (`os.environ`, `ENVIRON`, `process.env`, `$ENV`) ya da `$VAR` ile okuyor → okuma beyaz listesi geçersiz (yol bu segmentte görünmez)
+    if ((interp || heredocInterp) && protVars.length > 0 && (ENV_ACCESS.test(foldedClean) || protVars.some((n) => new RegExp(`\\$\\{?${n}(?![\\w])`).test(seg)))) return `${WHY} (değişken dolaylaması: korunan yol bir değişkene atanıp yorumlayıcıda okunuyor)`;
     const rs = interp && !writeTool && !heredocInterp ? interpReadScan(clean, raw, foldedClean, foldedCmd) : null;
     const scan = rs?.text ?? clean;
     // yorumlayıcı programında kapanmamış `[` (`d['x']` → `d[`) dosya adı değil program parçasıdır: joker/geçersiz-regex "reddet" kuralı uygulanmaz

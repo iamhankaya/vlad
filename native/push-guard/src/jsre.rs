@@ -175,7 +175,7 @@ fn glob_hit1(base: &str, name: &str) -> bool {
                 rest = &rest[i + 1 + j + 1..];
             }
             None => {
-                r.push('[');
+                r.push_str("\\["); // T20261130-01: kapanmamış `[` kabukta düz karakterdir (TS `.replace(/\[/g, "\\[")`); eskiden derlenemeyen regex "isabet" sayılıyordu
                 rest = &rest[i + 1..];
             }
         }
@@ -299,7 +299,7 @@ mod tests {
         let cases: &[(&str, &str, bool)] = &[
             ("mode.json", "mode.json", true), ("MODE.JSON", "mode.json", true), ("mod?.json", "mode.json", true),
             ("m*e.json", "mode.json", true), ("mode.jso[n]", "mode.json", true), ("*.json", "mode.json", false),
-            ("mode[", "mode.json", true), ("mo]de.json", "mode.json", false), ("m[]ode.json", "mode.json", false),
+            ("mode[", "mode.json", false), ("mode.json[", "mode.json", false), ("mo[de.json", "mode.json", false), ("mo[d]e.json", "mode.json", true), ("mo]de.json", "mode.json", false), ("m[]ode.json", "mode.json", false),
             ("m[[]de.json", "mode.json", true), ("mode.js?n", "mode.json", true), ("modé.json", "mode.json", false),
             ("m?de.j$on", "mode.json", false), ("setting?.json", "settings.json", true),
             ("settings.*", "settings.local.json", true), ("?ode.json", "mode.json", true),

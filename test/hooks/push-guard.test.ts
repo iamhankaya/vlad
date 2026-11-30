@@ -31,6 +31,14 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
       expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
     for (const cmd of [`git commit -m "fix; git push guard"`, `git log --grep='git push'`]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
   });
+  it("T20261130-01: `push-guard` yol/dosya/ileti adı push sözcüğü değildir; gerçek push biçimleri kalıp dışı kalır", () => {
+    for (const cmd of ["git add native/push-guard/src/mode_guard.rs", "git log --oneline -- src/hooks/push-guard.ts", "git status --short src/hooks/push-guard-hook.ts", `git commit -m "fix: push-guard"`,
+      "git diff --stat && node scripts/push-guard-diff.mjs --count 10", "git --version; node scripts/push-guard-diff.mjs", "git add Push-Guard/x"])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+    for (const cmd of ["git push origin main", "git add native/push-guard/x && git push -f origin main", `git commit -m "push-guard"; git push origin main`, "git -c alias.push-guard=push push-guard origin main",
+      "git config alias.pg push", "git push-guard; git push origin +main", "git push -guard origin main"])
+      expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+  });
   it("F-vlad-405: büyük/küçük harf duyarsız tetik — GIT/Git/PUSH biçimleri (macOS/Windows'ta git'i çalıştırır) kalıp dışı kalır ve reddedilir", () => {
     for (const cmd of ["GIT push --force origin main", `Git push origin vlad/${ID}`, "git PUSH origin main", "gIt Push -f origin main", `GIT -C /w PUSH origin vlad/${ID}`, `G"I"T push origin main`])
       expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
