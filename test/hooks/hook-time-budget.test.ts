@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkWorkerMode } from "../../src/hooks/mode-guard.js";
 import { checkWorkerPush, MAX_WORKER_CMD } from "../../src/hooks/push-guard.js";
 import { setSecretDirForTests } from "../../src/mode/token.js";
+import { spawnGuarded } from "../support/spawn-vlad.js";
 
 // F-vlad-426/427 (T20261130-03): 16 KB sınırın altındaki en kötü girdiler kancada < 2 sn (10 sn kanca zaman aşımı fail-open).
 // Tablo paylaşılır: Rust eşi native/push-guard/src/mode_guard.rs `time_budget_table`. Yalnız geçici dizin; kanca saf (yazmaz).
@@ -88,7 +88,7 @@ describe("F-vlad-426/427: kanca zaman bütçesi tablosu", () => {
     const slow: string[] = [];
     for (const c of cases) {
       const t = performance.now();
-      const r = spawnSync(RS, [], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: c.cmd }, cwd }), env, cwd, timeout: 20_000 });
+      const r = spawnGuarded(RS, [], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: c.cmd }, cwd }), env, cwd, timeout: 20_000 });
       const ms = performance.now() - t;
       if (ms >= BUDGET_MS || r.status === null) slow.push(`${c.name}: ${Math.round(ms)} ms (${r.status ?? r.signal})`);
       if (c.expect === "deny" && r.status !== 2) slow.push(`${c.name}: ret bekleniyordu, çıkış ${r.status}`);
