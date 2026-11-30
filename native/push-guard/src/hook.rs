@@ -4,7 +4,7 @@
 use crate::json::{self, Kind, Val};
 use crate::mode_guard::{check_worker_mode, MODE_GUARD_TOOLS};
 use crate::path::{basename, dirname, is_absolute, join, resolve};
-use crate::push_guard::check_worker_push;
+use crate::push_guard::{check_worker_push, CMD_TOO_LONG, MAX_WORKER_CMD};
 use crate::sys;
 use crate::text::{js_re, js_trim};
 use regex::Regex;
@@ -121,6 +121,14 @@ fn try_part(raw: &str) -> Result<Outcome, String> {
     let worker = id.is_some() || sys::env("VLAD_TASK_ID").is_some_and(|v| !js_trim(&v).is_empty()) || in_worker_worktree_dir(&cwd);
     if !worker {
         return Ok(Outcome::Allow); // ana VLAD / kullanıcı oturumu
+    }
+    // genel boyut sınırı (TS ile aynı): ayrıştırmadan ret (push-guard + mode-guard); ana VLAD oturumu yukarıdaki `worker` koşulu dışında kalır
+    if tool == "Bash" {
+        if let Some(c) = j.tool_input.as_ref().and_then(|ti| ti.get("command").as_str()) {
+            if c.encode_utf16().count() > MAX_WORKER_CMD {
+                return Ok(Outcome::Block(CMD_TOO_LONG.to_string()));
+            }
+        }
     }
     // TS getVladHome() hiç başarısız olmaz; ikili konumu çözülemezse korumaları sessizce atlamak yerine catch yolu (M3)
     let h = sys::vlad_home()?;
@@ -261,7 +269,8 @@ mod tests {
         std::env::set_var("VLAD_TASK_ID", "T20261127-99");
         let raw = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"ls > /pg-rs-yok{}; git push -f origin main"}},"cwd":"/"}}"#, "/a".repeat(20000));
         let o = run(&raw);
-        assert!(matches!(&o, Outcome::Block(m) if m.starts_with("push-guard hatası (fail-closed): ")), "{o:?}");
+        // tur 2: 40 KB komut artık genel boyut sınırında (ayrıştırmadan) reddedilir; derinlik fail-closed yolu mode_guard::deep_path_fails_closed ve aşağıdaki Read vakasında sınanır
+        assert!(matches!(&o, Outcome::Block(m) if m == CMD_TOO_LONG), "{o:?}");
         let raw = format!(r#"{{"tool_name":"Read","tool_input":{{"file_path":"/pg-rs-yok{}"}},"cwd":"/"}}"#, "/a".repeat(20000));
         assert!(matches!(run(&raw), Outcome::Block(m) if m.starts_with("mod-koruma hatası (fail-closed): ")));
     }

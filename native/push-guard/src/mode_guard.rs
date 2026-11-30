@@ -1531,6 +1531,26 @@ mod tests {
     fn edit(t: &str, p: &str) -> Option<String> {
         check_worker_mode(t, &input(&[("file_path", p)]), Some(KB), Some(HOME), Some("/work/wt")).unwrap()
     }
+
+    #[test]
+    fn worst_inputs_under_size_limit_are_fast() {
+        // tur 2: genel boyut sınırının (16 KB) hemen altındaki en kötü girdiler push-guard ve mode-guard'da 1 sn altında (TS test/hooks/push-guard.test.ts ile aynı girdiler)
+        let fit = |s: String| -> String { format!("{}; echo done", s.chars().take(crate::push_guard::MAX_WORKER_CMD - 40).collect::<String>()) };
+        let worst = [
+            fit(format!("echo {}", "$(a) ".repeat(4000))), fit("git config ".repeat(2000)), fit(format!("git config {}", "$(git config ".repeat(900))), fit(format!("git {}", "$(".repeat(8000))),
+            fit(format!("git -c alias.a={}", "$(git -c alias.b=".repeat(400))), fit(format!("git {}", "-c ".repeat(5000))), fit(format!("git {}", "--git-dir ".repeat(1600))), fit("git ".repeat(4000)),
+            fit(format!("echo {}", "`a` ".repeat(4000))), fit(format!("bash -c '{}'", "git config ".repeat(1400))), fit(format!("echo {}", "$'a\\x20b' ".repeat(2000))),
+        ];
+        let limit = if cfg!(debug_assertions) { 20_000 } else { 1_000 }; // hedef 1 sn yayın derlemesinde (`cargo test --release`); optimize edilmemiş test derlemesi ~20× yavaş
+        for cmd in &worst {
+            let t = std::time::Instant::now();
+            let _ = crate::push_guard::check_worker_push(cmd, Some("T20261112-10"));
+            assert!(t.elapsed().as_millis() < limit, "push {}", &cmd[..30]);
+            let t = std::time::Instant::now();
+            let _ = check_worker_mode("Bash", &input(&[("command", cmd)]), Some(KB), Some(HOME), Some("/work/wt"));
+            assert!(t.elapsed().as_millis() < limit, "mode {}", &cmd[..30]);
+        }
+    }
     fn has(r: &Option<String>, s: &str) -> bool {
         r.as_deref().is_some_and(|x| x.contains(s))
     }

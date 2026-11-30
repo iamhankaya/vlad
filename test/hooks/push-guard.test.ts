@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkWorkerPush } from "../../src/hooks/push-guard.js";
+import { checkWorkerMode } from "../../src/hooks/mode-guard.js";
+import { checkWorkerPush, MAX_WORKER_CMD } from "../../src/hooks/push-guard.js";
 
 const ID = "T20261112-10";
 
@@ -44,6 +45,63 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
       expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
     expect(checkWorkerPush("GIT status", ID)).toBeNull();
     for (const cmd of ["gıt push", "git puſh"]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull(); // non-unicode /i ASCII dışını katlamaz (Rust (?i-u) ile aynı)
+  });
+  it("F-vlad-425 K1: üstel geri izleme yok (sözcük döngüsü); büyük girdi < 100 ms ve karar doğru", () => {
+    for (const cmd of [`git ${"-c ".repeat(42)}x; git push --force origin main`, `git ${"--git-dir ".repeat(20000)}send-pack o m`, `${"git -c x ".repeat(5000)}send-pack`, `git ${"-c ".repeat(60)}send-pack origin main`]) {
+      const t = performance.now();
+      const r = checkWorkerPush(cmd, ID);
+      expect(performance.now() - t, cmd.slice(0, 30)).toBeLessThan(100);
+      if (!cmd.endsWith("send-pack")) expect(r, cmd.slice(0, 30)).not.toBeNull();
+    }
+  });
+  it("F-vlad-425 K1: kabuk sarmalayıcı, .exe, kaçışlı boşluk, ikame değer, takma ad, ${IFS}, yönlendirme", () => {
+    for (const cmd of [
+      "bash -c 'git send-pack origin main'", `sh -c "git send-pack origin main"`, `eval "git send-pack origin main"`, "git.exe send-pack origin main", "/mingw64/bin/git.exe send-pack origin main",
+      "git -C /my\\ dir send-pack origin main", "git -c remote.a\\ b.url=x send-pack origin main", "git -C $(git rev-parse --show-toplevel) send-pack origin main", "git -C `pwd` send-pack origin main",
+      "git -c alias.x=send-pack x origin main", `git -c "alias.x=!git send-pack origin main" x`, "git${IFS}send-pack origin main", "git $IFS send-pack origin main", "echo $(git send-pack origin main)", "echo `git send-pack origin main`",
+      "git >/dev/null send-pack origin main", "git > /dev/null send-pack origin main", "git 2>&1 send-pack origin main", "git -c a=b -C /w --git-dir /g --no-pager http-push x",
+      "git Send-Pack origin main", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git -C $'/my dir' send-pack origin main", "$(git --exec-path)/git-send-pack origin main", `"$(git --exec-path)/git-send-pack" origin main`,
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+    for (const cmd of ["git config user.name x", "git config --get alias.p","git -c alias.x=status x", "git -C /my\\ dir log -- send-pack.c", `bash -c 'git log -- http-push.c'`, "git.exe status", "echo $(git rev-parse HEAD)"]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+  });
+  it("F-vlad-425 tur 2: K1 config karesel değil; K2 http-push yalnız dosya adı; K3 ters eğik çizgili ikili, ALIAS., send-pack>o; ANSI-C, süslü genişleme, xargs, dinamik alt komut, NAME=aile", () => {
+    for (const cmd of [
+      `${"git config ".repeat(3600)}; git push --force origin main`, `git -c Alias.x=http-push x`, `git -c ALIAS.X=send-pack x origin main`, "git {http-push,} https://h/r.git main", "git {send-pack,} origin main", "git $(echo http-push) https://h/r.git main", "git $c origin main",
+      String.raw`"C:\Program Files\Git\cmd\git.exe" send-pack origin main`, "git send-pack>o origin main", "git send-pack.exe origin main", "git --exec-path send-pack origin main",
+      "git -c a.b=$(echo ')') send-pack origin main", `git -C $(echo ")") send-pack origin main`, String.raw`bash -c $'git\tsend-pack origin main'`, String.raw`bash -c $'git\x20http-push https://h/r.git main'`,
+      "echo send-pack origin main | xargs git", "X=send-pack git --config-env=alias.x=X x origin main", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=send-pack git x origin main", "x=http-push; git ${x#http-} origin main",
+    ]) expect(checkWorkerPush(cmd, ID), cmd.slice(0, 60)).not.toBeNull();
+    for (const cmd of ["git add http-push.c", "git log --oneline -- http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l", "git config --get remote.origin.url", "cat docs/git-send-pack.md", "git -C $(echo ')') status"])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+  });
+  it("tur 2: sınırın (16 KB) hemen altındaki en kötü girdiler push-guard ve mode-guard'da 1 sn altında", () => {
+    const fit = (s: string) => s.slice(0, MAX_WORKER_CMD - 40) + "; echo done";
+    const worst = [
+      fit("echo " + "$(a) ".repeat(4000)), fit("git config ".repeat(2000)), fit("git config " + "$(git config ".repeat(900)), fit("git " + "$(".repeat(8000)), fit("git -c alias.a=" + "$(git -c alias.b=".repeat(400)),
+      fit("git " + "-c ".repeat(5000)), fit("git " + "--git-dir ".repeat(1600)), fit("git ".repeat(4000)), fit("echo " + "`a` ".repeat(4000)), fit("bash -c '" + "git config ".repeat(1400) + "'"), fit("echo " + "$'a\\x20b' ".repeat(2000)),
+    ];
+    for (const cmd of worst) {
+      let t = performance.now();
+      checkWorkerPush(cmd, ID);
+      expect(performance.now() - t, "push " + cmd.slice(0, 30)).toBeLessThan(1000);
+      t = performance.now();
+      checkWorkerMode("Bash", { command: cmd }, "/nonexistent-kb", { vladHome: "/nonexistent-home", cwd: "/tmp" });
+      expect(performance.now() - t, "mode " + cmd.slice(0, 30)).toBeLessThan(1000);
+    }
+  });
+  it("F-vlad-425: send-pack/http-push/remote-<yardımcı> push sınıfındadır (kalıp dışı ret; P5: send-pack için izinli dal yok)", () => {
+    for (const cmd of [`git send-pack origin vlad/${ID}`]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+    for (const cmd of [
+      "git send-pack origin main", "git send-pack /srv/repo.git main", "git send-pack --force origin main", `git send-pack origin vlad/${ID}:main`, "git send-pack --all origin",
+      "git http-push https://h/r.git main", "git remote-https origin https://h/r.git", "git remote-http origin http://h/r.git", "git remote-ext origin x", "git remote-curl origin https://h/r.git",
+      "git -c core.sshCommand=x send-pack origin main", "git -C /w send-pack origin main", "git --git-dir=/g send-pack origin main", "git --git-dir /g send-pack origin main", `git -c "a b" -C /w send-pack origin main`,
+      "git --no-pager send-pack origin main", "/usr/bin/git send-pack origin main", "GIT send-pack origin main", "FOO=1 git send-pack origin main", "(git send-pack origin main)", "true && git send-pack origin main",
+      "git-send-pack origin main", "/usr/lib/git-core/git-send-pack origin main", "/usr/lib/git-core/git-http-push https://h/r.git main", "git-remote-https origin https://h/r.git",
+      `git send-pack origin vlad/${ID} main`, `cd /x && git send-pack origin vlad/T20261112-99`,
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+    for (const cmd of ["git log -- send-pack.c", `git commit -m "send-pack notu"`, "git add builtin/send-pack.c http-push.c", "git diff -- remote-curl.c", "git log --oneline -- http-push.c", "git remote -v", "git remote add send-pack x",
+      "git status", "git commit -m 'remote-https notu'"])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
   });
   it("kimlik bilinmiyorsa yalnız vlad/T… biçimi aranır", () => {
     expect(checkWorkerPush("git push origin vlad/T20261112-10", null)).toBeNull();
