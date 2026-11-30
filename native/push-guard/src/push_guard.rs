@@ -150,6 +150,38 @@ const WORK_LIMIT: usize = 600_000;
 pub const MAX_WORKER_CMD: usize = 16384;
 pub const CMD_TOO_LONG: &str = "komut çok uzun (en çok 16384 karakter); dosyaya yazıp betik olarak çalıştır";
 
+/// `git config` değer alan seçenekleri ve alt komutları (TS `CFG_VAL_OPT`, `CFG_SUB`).
+const CFG_VAL_OPT: [&str; 8] = ["-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"];
+const CFG_SUB: [&str; 9] = ["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool"];
+
+/// T20261130-03 R2 (TS `configAffectsPush`): değer taraması yalnız gönderimi etkileyen anahtarda (alias./url./remote./include./includeif.);
+/// fail-closed: anahtar konumu dinamik/joker (`$`, ters tırnak, `*?[`) ise de taranır.
+fn config_affects_push(t: &[String]) -> bool {
+    let end = t.iter().position(|x| is_sep(x) || bin_of(x) == "git").unwrap_or(t.len()); // sonraki `git` kendi turunda taranır → doğrusal
+    let args = &t[..end];
+    if args.iter().any(|a| {
+        let l = a.to_ascii_lowercase();
+        ["alias.", "url.", "remote.", "include.", "includeif."].iter().any(|p| l.starts_with(p))
+    }) {
+        return true;
+    }
+    let mut pos: Vec<&str> = Vec::new();
+    let mut k = 0;
+    while k < args.len() {
+        let a = args[k].as_str();
+        let r = redirect(a);
+        if r == 2 || CFG_VAL_OPT.contains(&a) {
+            k += 2;
+            continue;
+        }
+        k += 1;
+        if r == 1 || a.starts_with('-') { continue; }
+        pos.push(a);
+    }
+    let key = if pos.len() > 1 && CFG_SUB.contains(&pos[0]) { pos.get(1) } else { pos.first() };
+    key.is_some_and(|k| k.contains(['$', '`', '*', '?', '[']))
+}
+
 fn scan_tokens(t: &[String], depth: u32) -> bool {
     let has_xargs = t.iter().any(|x| bin_of(x) == "xargs");
     for i in 0..t.len() {
@@ -204,7 +236,7 @@ fn scan_tokens(t: &[String], depth: u32) -> bool {
         let sub = if sub.len() >= 4 && sub.is_char_boundary(sub.len() - 4) && sub[sub.len() - 4..].eq_ignore_ascii_case(".exe") { &sub[..sub.len() - 4] } else { sub };
         if is_family(sub) { return true; } // `git send-pack>o`, `git {send-pack,}`
         if t[j].starts_with('$') || t[j].starts_with('`') { return true; } // dinamik alt komut: ret
-        if t[j] == "config" && depth < 8 {
+        if t[j] == "config" && depth < 8 && config_affects_push(&t[j + 1..]) {
             // `git config alias.sp send-pack` / `'!git send-pack …'`; sonraki `git` sözcüğüne kadar (o kendi turunda taranır) → doğrusal
             for tk in t[j + 1..].iter().take_while(|x| !is_sep(x) && bin_of(x) != "git") {
                 let mut v = tk.as_str();
@@ -386,6 +418,20 @@ mod tests {
         // JS /i (non-unicode) ASCII dışını ASCII'ye katlamaz: ı/İ/ſ eşleşmez
         assert_eq!(check_worker_push("gıt push", Some(ID)), None);
         assert_eq!(check_worker_push("git puſh", Some(ID)), None);
+    }
+
+    #[test]
+    fn config_value_scan_only_push_keys() {
+        // T20261130-03 R2 (TS test/hooks/push-guard.test.ts ile aynı)
+        for cmd in ["git config x \"$(git config y)\"", "git config user.name \"$(git config user.email)\"", "git config --global core.editor `which vim`", "git config --get user.name \"$(echo x)\"",
+            "git config x \"$(git config y)\" 2>&1", "git config -f x core.y \"$(git config z)\"", "git config set user.name \"$(id -un)\""] {
+            assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
+        }
+        for cmd in ["git config alias.p '!git push'", "git config --global alias.p '!git push origin main'", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git config alias.sp \"$(echo send-pack)\"",
+            "git config --global Alias.sp send-pack", "git config -f x alias.sp send-pack", "git config set alias.sp send-pack", "git config \"$(echo alias.sp)\" send-pack", "git config $k send-pack", "git config $k $v",
+            "git config url.x.insteadOf \"$(echo send-pack)\"", "git config remote.o.pushurl \"$(x)\"", "git config include.path send-pack", "git config x \"$(git send-pack origin main)\""] {
+            assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
+        }
     }
 
     #[test]

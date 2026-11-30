@@ -74,6 +74,15 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
     for (const cmd of ["git add http-push.c", "git log --oneline -- http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l", "git config --get remote.origin.url", "cat docs/git-send-pack.md", "git -C $(echo ')') status"])
       expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
   });
+  it("T20261130-03 R2: config değeri yalnız gönderimi etkileyen anahtarlarda (alias./url./remote./include) taranır; dinamik anahtar fail-closed", () => {
+    for (const cmd of [`git config x "$(git config y)"`, `git config user.name "$(git config user.email)"`, "git config --global core.editor `which vim`", `git config --get user.name "$(echo x)"`, `git config x "$(git config y)" 2>&1`, `git config -f x core.y "$(git config z)"`, `git config set user.name "$(id -un)"`])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+    for (const cmd of [
+      "git config alias.p '!git push'", "git config --global alias.p '!git push origin main'", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", `git config alias.sp "$(echo send-pack)"`,
+      "git config --global Alias.sp send-pack", "git config -f x alias.sp send-pack", "git config set alias.sp send-pack", `git config "$(echo alias.sp)" send-pack`, "git config $k send-pack", "git config $k $v",
+      `git config url.x.insteadOf "$(echo send-pack)"`, `git config remote.o.pushurl "$(x)"`, "git config include.path send-pack", `git config x "$(git send-pack origin main)"`,
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+  });
   it("tur 2: sınırın (16 KB) hemen altındaki en kötü girdiler push-guard ve mode-guard'da 1 sn altında", () => {
     const fit = (s: string) => s.slice(0, MAX_WORKER_CMD - 40) + "; echo done";
     const worst = [

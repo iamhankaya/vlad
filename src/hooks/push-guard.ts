@@ -52,6 +52,31 @@ function tokenize(s: string, group: boolean): string[] {
 const redirect = (o: string) => { const r = o.replace(/^[0-9]+/, ""); return r.startsWith(">") || r.startsWith("<") ? (r.replace(/^[<>&]+/, "") === "" ? 2 : 1) : 0; };
 /** Yürütülebilir adı: son `/` ya da `\` sonrası, ASCII küçük harf, `.exe` atılmış (K3: `"C:\Program Files\Git\cmd\git.exe"`). */
 const binOf = (tok: string) => { const n = lowerAscii(tok.slice(Math.max(tok.lastIndexOf("/"), tok.lastIndexOf("\\")) + 1)); return n.endsWith(".exe") ? n.slice(0, -4) : n; };
+/** `git config` değer alan seçenekleri (sonraki sözcük anahtar değildir) ve alt komutları (git ≥ 2.46: `git config set <anahtar> <değer>`). */
+const CFG_VAL_OPT = new Set(["-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"]);
+const CFG_SUB = new Set(["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool"]);
+/** Gönderimi etkileyen anahtarlar: takma ad, URL yeniden yazımı, uzak/pushurl, başka yapılandırma dosyası içe alma. */
+const PUSH_KEY = /^(?:alias|url|remote|include|includeif)\./;
+/**
+ * T20261130-03 R2: `git config` değer taraması yalnız gönderimi etkileyen anahtarda (`git config x "$(git config y)"` yanlış pozitifi).
+ * Fail-closed: herhangi bir sözcük PUSH_KEY ile başlıyorsa ya da anahtar konumu dinamik/joker (`$`, ters tırnak, `*?[`; sözcük bölünmesiyle
+ * `$(echo alias.sp send-pack)` anahtar+değer olur) ise taranır.
+ */
+function configAffectsPush(t: string[], from: number, sep: (x: string) => boolean): boolean {
+  let end = from;
+  while (end < t.length && !sep(t[end]) && binOf(t[end]) !== "git") end++; // sonraki `git` kendi turunda taranır → doğrusal
+  for (let k = from; k < end; k++) if (PUSH_KEY.test(lowerAscii(t[k]))) return true;
+  const pos: string[] = [];
+  for (let k = from; k < end; k++) {
+    const a = t[k];
+    const r = redirect(a);
+    if (r === 2 || CFG_VAL_OPT.has(a)) { k++; continue; }
+    if (r === 1 || a.startsWith("-")) continue;
+    pos.push(a);
+  }
+  const key = pos.length > 1 && CFG_SUB.has(pos[0]) ? pos[1] : pos[0];
+  return key !== undefined && /[$`*?[]/.test(key);
+}
 function scanTokens(t: string[], depth: number): boolean {
   const hasXargs = t.some((x) => binOf(x) === "xargs");
   for (let i = 0; i < t.length; i++) {
@@ -88,7 +113,7 @@ function scanTokens(t: string[], depth: number): boolean {
     if (j >= t.length || sep(t[j])) { if (hasXargs) return true; continue; } // `echo send-pack … | xargs git`: alt komut girdiden gelir
     if (isFamily(t[j].split(/[<>,]/)[0].replace(/\.[eE][xX][eE]$/, ""))) return true; // `git send-pack>o`, `git {send-pack,}`, `git send-pack.exe`
     if (t[j].startsWith("$") || t[j].startsWith("`")) return true; // dinamik alt komut (`git $(echo send-pack)`, `git $c`): ret
-    if (t[j] === "config" && depth < 8) { // `git config alias.sp send-pack` / `'!git send-pack …'`: takma ad kurmak sonraki çağrıyı gizler
+    if (t[j] === "config" && depth < 8 && configAffectsPush(t, j + 1, sep)) { // `git config alias.sp send-pack` / `'!git send-pack …'`: takma ad kurmak sonraki çağrıyı gizler
       // K1 (tur 2): sonraki `git` sözcüğüne kadar (o kendi turunda taranır) → toplam iş doğrusal
       for (let k = j + 1; k < t.length && !sep(t[k]) && binOf(t[k]) !== "git"; k++) {
         let v = t[k]; if (lowerAscii(v).startsWith("alias.") && v.includes("=")) v = v.slice(v.indexOf("=") + 1);

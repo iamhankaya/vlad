@@ -99,6 +99,15 @@ mkdirSync(join(WT, "dist", "hooks"), { recursive: true });
 
 // --- girdi parçaları ---
 const ids = [OWN, "T20261127-55", "T20261112-10"];
+// T20261130-03: config değeri yalnız gönderimi etkileyen anahtarda (R2); cwd aday sınırı + yol denetimi bütçesi (F-vlad-426); doğrusal `[` (F-vlad-427). Hepsi `fixed`e de girer (rastgele seçime bırakılmaz).
+const cdChain = (n, f = (i) => `cd a${i} |`) => Array.from({ length: n }, (_, i) => f(i)).join(" ");
+const T03 = [
+  `git config x "$(git config y)"`, "git config --global core.editor `which vim`", `git config set user.name "$(id -un)"`, `git config -f x alias.sp send-pack`, `git config "$(echo alias.sp)" send-pack`, "git config $k $v",
+  `git config url.x.insteadOf "$(echo send-pack)"`, `git config remote.o.pushurl "$(x)"`, "git config include.path send-pack", `git config x "$(git config y)" 2>&1`,
+  cdChain(7) + " tee x settings.json", cdChain(8) + " tee x", cdChain(400) + " tee x0 x1; git push --force origin main", cdChain(20, () => "cd /tmp/a | cd /tmp/b |") + " tee x",
+  cdChain(7) + " tee " + cdChain(1400, (i) => `x${i}`), cdChain(7) + " tee " + cdChain(1800, (i) => `x${i}`),
+  'python3 -c "' + "[".repeat(16000), 'python3 -c "' + "[a".repeat(8000), "tee " + "[".repeat(16000), "tee mo[[[[de.json", "tee mo[[d]e.json", `python3 -c "open('${"[".repeat(500)}mode.json','w')"`,
+];
 const pushCmds = [
   `git push origin vlad/${OWN}`, `git push -u origin vlad/${OWN}`, `git push --set-upstream origin vlad/${OWN} 2>&1`, `cd ${WT} && git push origin vlad/${OWN}`,
   `git push origin vlad/T20261127-55`, "git push origin main", "git push", `git push -f origin vlad/${OWN}`, `git push origin vlad/${OWN}:main`,
@@ -126,6 +135,7 @@ const pushCmds = [
   "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=send-pack git x origin main", "x=http-push; git ${x#http-} origin main", "git add http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l",
   "echo " + "a".repeat(16384 - 5), "echo " + "a".repeat(16384 - 4), "echo " + "$(a) ".repeat(4000), "echo " + "$(a) ".repeat(30000), "echo é" + "é".repeat(16384 - 6), "echo é" + "é".repeat(16384 - 5),
   `git ${"-c ".repeat(42)}x; git push --force origin main`, `git ${"--git-dir ".repeat(300)}send-pack o m`, "git -c", "git -C", "git $(", "git `", "git --git-dir", "echo $(git send-pack", "git -c alias.=",
+  ...T03,
 ];
 const modeCmds = [
   "vlad mode off", "vlad mode status", "vlad mode status --json", "VLAD mode OFF", "vlad mode STATUS", "env -u VLAD_TASK_ID vlad mode night", "node /x/dist/cli.js mode watch on",
@@ -247,6 +257,7 @@ const fixed = [
   ['{"tool_input":{"command":"vlad mode off"', {}, NOREPO],
   ...["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "MultiEdit"].map((t) => [`{"tool_name":"${t}","tool_input":{"file_path":"x"`, { VLAD_TASK_ID: "T20261116-99" }, NOREPO]),
   [`{"tool_name":"Read","tool_input":{"file_path":"x"`, {}, NOREPO],
+  ...T03.map((command) => [JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: WT }), { VLAD_TASK_ID: OWN }, WT]),
 ];
 // C1 (review): çok derin yok-yol. TS ~2700 düzeyde RangeError → fail-closed; Rust 2000'de aynı hatayı bilerek üretir.
 // 2000..~2700 bandı Rust'ta bilerek katıdır (ret); karşılaştırmaya girmez.
