@@ -272,7 +272,7 @@ mod tests {
         // tur 2: 40 KB komut artık genel boyut sınırında (ayrıştırmadan) reddedilir; derinlik fail-closed yolu mode_guard::deep_path_fails_closed ve aşağıdaki Read vakasında sınanır
         assert!(matches!(&o, Outcome::Block(m) if m == CMD_TOO_LONG), "{o:?}");
         let raw = format!(r#"{{"tool_name":"Read","tool_input":{{"file_path":"/pg-rs-yok{}"}},"cwd":"/"}}"#, "/a".repeat(20000));
-        assert!(matches!(run(&raw), Outcome::Block(m) if m.starts_with("mod-koruma hatası (fail-closed): ")));
+        assert!(matches!(run(&raw), Outcome::Block(m) if m.ends_with("(yol çok derin: en çok 256 bileşen)"))); // T20261130-03 tur 2: doğrudan ret
     }
 
     #[test]

@@ -14,6 +14,10 @@ regex = "1"
 # passwd ev dizini (Node os.userInfo().homedir) için güvenli sarmalayıcı; crate'te `unsafe` yok
 nix = { version = "0.32", default-features = false, features = ["user", "fs"] }
 
+# T20261130-03: zaman bütçesi tablosu (mode_guard::tests::time_budget_table) optimize edilmemiş derlemede ~90 sn sürüyordu
+[profile.test]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = true

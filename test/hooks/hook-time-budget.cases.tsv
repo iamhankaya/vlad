@@ -1,0 +1,93 @@
+# F-vlad-426/427 (T20261130-03) kanca zaman bütçesi tablosu: 16 KB genel sınırın (MAX_WORKER_CMD) altındaki en kötü girdiler.
+# Her girdi push-guard + mode-guard'da birlikte < 2 sn karar vermeli (10 sn kanca zaman aşımı = denetimsiz koşma, fail-open).
+# Tüketiciler: test/hooks/hook-time-budget.test.ts (TS süreç içi + Rust yayın ikilisi) ve native/push-guard/src/mode_guard.rs `time_budget_table` (Rust süreç içi).
+# Biçim: <tür> TAB <ad> TAB <beklenen: any|allow|deny> TAB <parça> [TAB <parça> …]
+#   rep  : parçalar tek boşlukla birleşir. `N*birim` birimi N kez boşlukla, `N+birim` N kez bitişik yineler; N=`fill` sınıra kadar.
+#          `{i}` → yineleme sırası. Sonuç MAX_WORKER_CMD-40'ı aşarsa kesilir ve `; echo done` eklenir. `⏎` = satır sonu.
+#   frag : rastgele üretecin parçası (4. sütun). rand: <ad>=tohum, 4. sütun = üretilecek komut sayısı (mulberry32; parçalar
+#          `{i}` → sıra, boşlukla birleşir, sınıra kadar). Beklenen `deny`: mode-guard ret vermeli (cd aday sınırı 8 ya da yol denetimi bütçesi 12 000; `allow`: ikisinin de altında).
+# ---- F-vlad-426: olası cwd adayı (cd × belirteç) ----
+rep	cd-pipe-tee-push	deny	400*cd a{i} |	tee	400*x{i}	; git push --force origin main
+rep	cd-or-tee	deny	400*cd a{i} ||	tee	400*x{i}
+rep	cd-pipe-fill-tokens	deny	900*cd a{i} |	tee	fill*x{i}
+rep	cd-pipe-rel-settings	deny	1200*cd a{i} |	tee	fill*s{i}.json
+rep	cd-pipe-tee-segs	deny	600*cd a{i} |	fill*tee x{i};
+rep	cd-bg-tee	deny	400*cd a{i} &	tee	fill*x{i}
+rep	cd-subshell-tee	deny	400*(cd a{i} && true);	tee	fill*x{i}
+rep	cd-same-dir	allow	fill*cd /tmp/a |
+rep	cd-same-dir-tee	allow	100*cd /tmp/a | cd /tmp/b | cd /tmp/c |	tee	fill*x{i}
+rep	cd-7-tee	allow	7*cd a{i} |	tee	1400*x{i}
+rep	cd-7-tee-budget	deny	7*cd a{i} |	tee	fill*x{i}
+rep	cd-7-tee-segs	deny	7*cd a{i} |	fill*tee x{i};
+rep	cd-certain-chain	allow	fill*cd a{i} &&
+# review: sınır aşımı yalnız sonra yol denetimi (yazıcı/yönlendirme) gelirse ret; yazmayan zincir serbest
+rep	cd-subshell-npm	allow	fill*(cd packages/p{i} && npm test) &&	echo ok
+rep	cd-or-exit-make	allow	fill*cd /w/p{i} || exit 1; make;
+rep	cd-pipe-ls	allow	fill*cd d{i} | true;	ls
+rep	cd-subshell-npm-tee	deny	20*(cd packages/p{i} && npm test) &&	tee x
+# ---- F-vlad-427: köşeli parantez (globHit1 `\[[^\]]*\]` karesel) ----
+rep	py-bracket	any	python3 -c "	fill+[
+rep	py-bracket-closed	any	python3 -c "	8000+[	8000+]	"
+rep	py-bracket-a	any	python3 -c "	fill+[a
+rep	perl-bracket	any	perl -e '	fill+[
+rep	node-bracket	any	node -e "	fill+[
+rep	tee-bracket	any	tee	fill+[
+rep	tee-bracket-tokens	any	tee	fill*[x{i}
+rep	tee-bracket-class	any	tee	fill+[[:a
+rep	rm-bracket	any	rm	fill+[
+# ---- diğer bilinen kötü biçimler (tur 2 + reviewer time7) ----
+rep	tee-fill	allow	tee	fill*x{i}
+rep	subst	any	echo	fill*$(a)
+rep	subst-nest	any	git	fill+$(
+rep	backticks	any	echo	fill*`a`
+rep	quotes	any	git	fill*'a b'
+rep	git-config-subst	any	git config	fill*x "$(git config y)"
+rep	git-config-nest	any	git config	fill*$(git config
+rep	cp-t	any	cp	700*-t /tmp/d{i}	700*s{i}
+rep	brace	any	tee	fill*/tmp/{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{i}
+rep	glob	any	tee	fill*/a/*/?{i}
+rep	heredoc	any	python3 <<EOF⏎	fill*x{i}⏎
+rep	awk-v	any	awk	1800*-v a{i}=1	'{print}' f
+rep	awk-segs	any	fill*awk 1 x;
+rep	rm-segs	any	fill*rm x;
+rep	ansi-c	any	echo	fill*$'a\x20b'
+rep	alias-nest	any	git -c alias.a=	fill+$(git -c alias.b=
+# ---- T20261130-03 tur 2 (kör inceleme): ham sözcük joker denetimi segment × sözcük; derin yol; derin cwd × belirteç ----
+rep	home-glob-segs	deny	5300+~*;	tee ~/.claude/settings.json
+rep	home-brace-segs	deny	1900+~/{a,b};	tee ~/.claude/settings.json
+rep	home-glob-segs-distinct	deny	1500+~/x{i}*;	tee ~/.claude/settings.json
+rep	deep-cd-abs-write	deny	cd	7000+a/	; tee /tmp/zz.md settings.json
+rep	deep-cd-rel-write	deny	cd	7000+a/	; tee x
+rep	deep-cd-read	allow	cd	7000+a/	; ls
+rep	deep-cd-7-tee	deny	cd	300+a/	;	7*cd b{i} |	tee	1400*x{i}
+rep	mid-cd-7-tee	any	cd	240+a/	;	7*cd b{i} |	tee	fill*x{i}
+# ---- rastgele üreteç ----
+frag	-	-	cd a{i} |
+frag	-	-	cd b{i} &&
+frag	-	-	cd c{i} ||
+frag	-	-	(cd d{i});
+frag	-	-	[
+frag	-	-	[[[[
+frag	-	-	[a
+frag	-	-	]
+frag	-	-	$(
+frag	-	-	)
+frag	-	-	"
+frag	-	-	'
+frag	-	-	`
+frag	-	-	tee x{i}
+frag	-	-	python3 -c "
+frag	-	-	git config
+frag	-	-	git -c alias.a=
+frag	-	-	{a,b}
+frag	-	-	*
+frag	-	-	;
+frag	-	-	|
+frag	-	-	\
+frag	-	-	$'\x20'
+frag	-	-	<<EOF⏎
+frag	-	-	> f{i}
+frag	-	-	cp -t /tmp/d{i}
+frag	-	-	settings.json
+rand	1	any	16
+rand	42	any	16

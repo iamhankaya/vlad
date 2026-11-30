@@ -63,6 +63,18 @@ describe("(3) yazma araçları da tam realpath kullanır (symlink s -> gizli diz
     expect(run("NotebookEdit", { notebook_path: "s/x.ipynb" })).not.toBeNull();
     expect(run("Write", { file_path: "ok.txt" })).toBeNull();
   });
+  // T20261130-03 tur 3: bağ hedefi MAX_PATH_SEGMENTS'i aşınca PathTooDeep symlink dalında yutulmamalı (bağın kendi yolu dönüp serbest kalıyordu)
+  it.skipIf(IS_WIN)("derin dizin üzerinden dangling bağ zinciri (200 ve 300 düzey) reddedilir", () => {
+    for (const n of [200, 300]) {
+      const deep = join(root, `dp${n}`, ...Array<string>(n).fill("a"));
+      mkdirSync(deep, { recursive: true });
+      symlinkSync(join(secret, "yeni.json"), join(deep, "s"));
+      symlinkSync(join(deep, "s"), join(cwd, `lnk${n}`));
+      for (const t of ["Write", "Edit"]) expect(run(t, { file_path: `lnk${n}` }), `${t} lnk${n}`).not.toBeNull();
+      expect(run("Bash", { command: `tee lnk${n}` }), `tee lnk${n}`).not.toBeNull();
+      expect(run("Bash", { command: `echo x > lnk${n}` }), `echo > lnk${n}`).not.toBeNull();
+    }
+  });
 });
 
 describe("(4) Bash: dot-dizin jokerleri ve ln -s hedefi gizli dizine açılamaz", () => {

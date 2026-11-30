@@ -17,6 +17,11 @@ pub const MODE_GUARD_TOOLS: [&str; 8] = ["Bash", "Edit", "Write", "MultiEdit", "
 const READ_TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
 pub const WHY: &str = "çalışan oturumu mod/koruma yazamaz: gece-bekçi modunu (kb mode.json), hook'u ve settings/vlad.config dosyalarını yalnız VLAD/kullanıcı değiştirir (ana VLAD'san ana repo dizininden çalıştır; çalışansan `vlad task ask` ile VLAD'a sor)";
 const SETTINGS: [&str; 2] = ["settings.json", "settings.local.json"];
+/// F-vlad-426: olası cwd adayı üst sınırı (başlangıç dahil; TS `MAX_CWD_CANDIDATES`). Her yazıcı belirteç her adaya karşı denetlenir (aday × belirteç).
+const MAX_CWD_CANDIDATES: usize = 8;
+/// T20261130-03 tur 2: yol bileşen üst sınırı (TS `MAX_PATH_SEGMENTS`); aşımda ret (yığın/çerçeve sınırına bırakılmaz).
+const MAX_PATH_SEGMENTS: usize = 256;
+const PATH_TOO_DEEP: &str = "\0path-too-deep";
 
 fn re(cell: &'static OnceLock<Regex>, src: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(&js_re(src)).expect("statik regex"))
@@ -131,6 +136,18 @@ pub struct Guard<'a> {
     sd: RefCell<Option<String>>,
     /// açık `real` özyineleme derinliği (C1: yığın taşması süreci düşürür, çıkış 134 = fail-open)
     frames: Cell<u32>,
+    /// F-vlad-426: çağrı boyunca (belirteç, aday cwd) yol denetimi sayısı (TS `pathChecks`)
+    checks: Cell<u32>,
+    /// T20261130-03 tur 2: `glob_reaches_secret` sonucu sözcük başına bir kez (TS memo `\0glob\0` anahtarı)
+    globs: RefCell<HashMap<String, bool>>,
+}
+/// F-vlad-426: tek çağrıda en çok (belirteç × aday cwd) yol denetimi (TS `PATH_CHECK_BUDGET`); aşılırsa ret (zaman aşımı fail-open yerine).
+const PATH_CHECK_BUDGET: u32 = 12_000;
+fn overflow_why() -> String {
+    format!("{} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok {})", WHY, MAX_CWD_CANDIDATES - 1)
+}
+fn budget_why() -> String {
+    format!("{} (komut çok karmaşık: yol denetimi bütçesi {} aşıldı)", WHY, PATH_CHECK_BUDGET)
 }
 
 /// TS'te V8 ~2700 ata düzeyinde (makineye bağlı) `RangeError: Maximum call stack size exceeded` fırlatır ve kanca catch
@@ -145,7 +162,12 @@ pub const MAX_REAL_FRAMES: u32 = 2000;
 
 impl<'a> Guard<'a> {
     pub fn new(kb: Option<&'a str>, vlad_home: Option<&'a str>, cwd: Option<&'a str>) -> Self {
-        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0) }
+        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0), checks: Cell::new(0), globs: RefCell::new(HashMap::new()) }
+    }
+    /// Yol denetimi bütçesi: true = aşıldı (ret).
+    fn over_budget(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        self.checks.get() > PATH_CHECK_BUDGET
     }
 
     /// Etkin cwd: Bash içinde `cd <dizin>` sonrası sanal cwd (TS: `ctx.cwd` yerel geçersiz kılma), yoksa araç cwd'si.
@@ -179,6 +201,9 @@ impl<'a> Guard<'a> {
 
     fn real_frame(&self, p: &str, depth: u32) -> R<String> {
         let abs = resolve(&[p])?;
+        if abs.bytes().filter(|&b| b == b'/' || b == b'\\').count() > MAX_PATH_SEGMENTS {
+            return Err(PATH_TOO_DEEP.into()); // check_worker_mode'da ret (TS PathTooDeep)
+        }
         if depth == 0 {
             if let Some(h) = self.memo.borrow().get(&abs) {
                 return Ok(h.clone());
@@ -202,8 +227,10 @@ impl<'a> Guard<'a> {
             if sys::lstat_is_symlink(&base) == Some(true) {
                 if let Some(link) = sys::readlink(&base) {
                     if let Ok(target) = resolve(&[&dirname(&base), &link]) {
-                        if let Ok(r) = self.real(&target, depth + 1) {
-                            return Ok(r);
+                        match self.real(&target, depth + 1) {
+                            Ok(r) => return Ok(r),
+                            Err(e) if e == PATH_TOO_DEEP => return Err(e), // derin bağ hedefi yutulmaz (TS PathTooDeep yeniden fırlatılır)
+                            Err(_) => {}
                         }
                     }
                 }
@@ -333,13 +360,14 @@ impl<'a> Guard<'a> {
         let cmd_owned = alt_loose(cmd); // F-vlad-411: zsh `(a|b)` → `*`
         let cmd = cmd_owned.as_str();
         let mut cwd_unknown = false;
+        let mut cd_overflow = false; // aday sınırı aşıldı; ilk yol denetiminde ret (yapışkan)
         if self.secret_hit(cmd)? {
             return Ok(Some(format!("{} (anahtar: gizli mod anahtarına dokunulamaz)", WHY)));
         }
         // F-vlad-350 (mode-guard.ts `foldedCmd`): yorumlayıcı yazma göstergeleri komutun tamamında, APFS katlı + ASCII küçük harf (TS `/i`); `std(out|err).write` göstergeden önce silinir
         let lowered = fold(cmd).to_ascii_lowercase();
         let interp_cmd = re(&STD_WRITE, r"(?:process|sys)\.std(?:out|err)\.write(⟨s⟩*\()").replace_all(&lowered, "$1").into_owned(); // TS: `(?=\s*\()` ileri bakış; `(` korunur
-        let raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
+        let mut raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
         let mode_cmd = re(
             &MODE_CMD,
             r"^(?:[A-Za-z0-9_.-]+=⟨S⟩*⟨s⟩+|(?i-u:env|command|exec|nohup|time|sudo|npx|tsx|node)⟨b⟩(?:⟨s⟩+-⟨S⟩+(?:⟨s⟩+[A-Za-z_]+)?)*⟨s⟩+)*(?:⟨S⟩*[/\\])?(?i-u:vlad|cli)(?:\.(?i-u:cmd|exe|js|mjs|ts|ps1))?(?:⟨s⟩+-⟨S⟩+)*⟨s⟩+(?i-u:mode)⟨b⟩⟨s⟩*(⟨S⟩*)",
@@ -393,6 +421,7 @@ impl<'a> Guard<'a> {
                     return Ok(Some(format!("{} (anahtar: joker gizli dizine açılabilir: {})", WHY, t)));
                 }
             }
+            raw_toks.clear(); // ham sözcükler bir kez denetlendi (segmentten bağımsız; TS ile aynı)
             // F-vlad-408/409: SEP_TOKEN virgülde böler; `{a,b}` süslü sözcükler boşlukla bölünmüş haliyle de denetlenir
             let scan_ws: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(scan).collect();
             let braced: Vec<&str> = if tools { toks.iter().copied().chain(scan_ws.iter().copied().filter(|x| !x.is_empty() && x.contains('{') && !drop_has(x))).chain(redirect_targets.iter().copied()).collect() } else { Vec::new() };
@@ -407,6 +436,12 @@ impl<'a> Guard<'a> {
             for t in list {
                 let mut hit = None;
                 for cand in &cands { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
+                    if cd_overflow {
+                        return Ok(Some(overflow_why()));
+                    }
+                    if self.over_budget() {
+                        return Ok(Some(budget_why()));
+                    }
                     *self.vcwd.borrow_mut() = cand.clone();
                     hit = match self.protected_path(t, true)? {
                         Some(h) => Some(h),
@@ -440,6 +475,12 @@ impl<'a> Guard<'a> {
                 // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı yok)
                 for (cand, src) in &ci.1 {
                     for c in &cands {
+                        if cd_overflow {
+                            return Ok(Some(overflow_why()));
+                        }
+                        if self.over_budget() {
+                            return Ok(Some(budget_why()));
+                        }
                         *self.vcwd.borrow_mut() = c.clone();
                         // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
                         let content = src == CONTENT_SRC;
@@ -477,10 +518,18 @@ impl<'a> Guard<'a> {
                 };
                 if let Some(n) = next {
                     let certain = (post == ";" || post == "\n" || post == "&&") && !(pre == "(" || pre == "`" || pre == "|") && !seg.contains(')');
-                    if certain {
-                        cands = vec![Some(n)];
+                    let nx = if certain {
+                        vec![Some(n)]
                     } else {
-                        cands.push(Some(n));
+                        let mut v: Vec<Option<String>> = cands.iter().filter(|c| c.as_deref() != Some(n.as_str())).cloned().collect(); // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
+                        v.push(Some(n));
+                        v
+                    };
+                    // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret — yalnız sonra bir yol denetimi gelirse (TS cdOverflow)
+                    if nx.len() > MAX_CWD_CANDIDATES {
+                        cd_overflow = true;
+                    } else {
+                        cands = nx;
                     }
                 }
             }
@@ -661,6 +710,15 @@ impl<'a> Guard<'a> {
         if !tok.contains(['*', '?', '[', '{']) || !re(&ROOTED, r"^\{?(?:~|\$\{?HOME\}?|/|[A-Za-z]:[\\/])").is_match(tok) {
             return Ok(false);
         }
+        if let Some(&b) = self.globs.borrow().get(tok) {
+            return Ok(b); // aynı sözcük (`~*;` × N) bir kez açılır
+        }
+        let r = self.glob_reaches_secret_uncached(tok)?;
+        self.globs.borrow_mut().insert(tok.to_string(), r);
+        Ok(r)
+    }
+
+    fn glob_reaches_secret_uncached(&self, tok: &str) -> R<bool> {
         let sd = self.sdir()?;
         let forms: Vec<Vec<String>> = [sd.clone(), self.real(&sd, 0)?]
             .iter()
@@ -701,7 +759,10 @@ impl<'a> Guard<'a> {
 
 /// `checkWorkerMode(tool, input, kbDir, {vladHome, cwd})`.
 pub fn check_worker_mode(tool: &str, input: &ToolInput, kb: Option<&str>, vlad_home: Option<&str>, cwd: Option<&str>) -> R<Option<String>> {
-    Guard::new(kb, vlad_home, cwd).check(tool, input)
+    match Guard::new(kb, vlad_home, cwd).check(tool, input) {
+        Err(e) if e == PATH_TOO_DEEP => Ok(Some(format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS))),
+        r => r,
+    }
 }
 
 /// mode-guard.ts `INTERP`: yorumlayıcı adı (komut sözcüğünün taban adı, sürüm soneki, ek yorumlayıcılar); grup 1 = ad. TS ileri bakışı `(?=\s|$)` burada tüketilir (yalnız `is_match`/ilk eşleşme kullanılır).
@@ -1591,15 +1652,37 @@ mod tests {
         let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let deep = |n: usize| format!("{}/pg-rs-yok{}", tmp.display(), "/a".repeat(n));
         let r = |t: &str, k: &str, n: usize| check_worker_mode(t, &input(&[(k, &deep(n))]), Some(KB), Some(HOME), Some("/work/wt"));
-        assert_eq!(r("Read", "file_path", 1000).unwrap(), None);
-        assert_eq!(r("Write", "file_path", 1000).unwrap(), None);
-        for n in [3000, 20000, 60000] {
-            assert!(r("Read", "file_path", n).is_err(), "Read {n}");
-            assert!(r("Write", "file_path", n).is_err(), "Write {n}");
-            assert!(r("Bash", "command", n).is_err() || r("Bash", "command", n).is_ok(), "Bash {n} düşmemeli");
+        // T20261130-03 tur 2: MAX_PATH_SEGMENTS (256) aşımı hata/catch yolu değil doğrudan ret (TS PathTooDeep ile aynı mesaj)
+        let deep_why = format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS);
+        assert_eq!(r("Read", "file_path", 200).unwrap(), None);
+        assert_eq!(r("Write", "file_path", 200).unwrap(), None);
+        for n in [300, 1000, 3000, 20000, 60000] {
+            assert_eq!(r("Read", "file_path", n).unwrap().as_deref(), Some(deep_why.as_str()), "Read {n}");
+            assert_eq!(r("Write", "file_path", n).unwrap().as_deref(), Some(deep_why.as_str()), "Write {n}");
+            assert!(r("Bash", "command", n).is_ok(), "Bash {n} düşmemeli");
         }
         let cmd = format!("ls > {}; vlad task log x", deep(20000));
-        assert!(check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(KB), Some(HOME), Some("/work/wt")).is_err());
+        assert_eq!(check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(KB), Some(HOME), Some("/work/wt")).unwrap().as_deref(), Some(deep_why.as_str()));
+    }
+
+    // T20261130-03 tur 3: bağ hedefi MAX_PATH_SEGMENTS'i aşınca PATH_TOO_DEEP symlink dalında yutulmaz (TS mode-guard-bypass eşi)
+    #[test]
+    fn deep_symlink_target_not_swallowed() {
+        let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("pg-rs-lnk-{}", std::process::id()));
+        let deep = tmp.join("dp").join(vec!["a"; 300].join("/"));
+        std::fs::create_dir_all(&deep).unwrap();
+        let wt = tmp.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::os::unix::fs::symlink(tmp.join("kb-yok/mode.json"), deep.join("s")).unwrap();
+        std::os::unix::fs::symlink(deep.join("s"), wt.join("lnk")).unwrap();
+        let w = wt.to_str().unwrap();
+        let deep_why = format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS);
+        let r = check_worker_mode("Write", &input(&[("file_path", &format!("{w}/lnk"))]), Some(KB), Some(HOME), Some(w));
+        let b = check_worker_mode("Bash", &input(&[("command", "tee lnk")]), Some(KB), Some(HOME), Some(w));
+        assert!(tmp.starts_with(std::fs::canonicalize(std::env::temp_dir()).unwrap()));
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(r.unwrap().as_deref(), Some(deep_why.as_str()));
+        assert_eq!(b.unwrap().as_deref(), Some(deep_why.as_str()));
     }
 
     #[test]
@@ -1934,6 +2017,91 @@ mod tests {
             }
         }
         assert!(allow >= 15 && deny >= 15, "tablo küçük: allow={allow} deny={deny}");
+    }
+
+    /// F-vlad-426/427 (T20261130-03): test/hooks/hook-time-budget.cases.tsv üreteci (TS hook-time-budget.test.ts ile bit bit aynı girdiler).
+    fn time_budget_cases() -> Vec<(String, String, String)> {
+        const LIMIT: usize = crate::push_guard::MAX_WORKER_CMD - 40;
+        let fit = |s: String| if s.len() > LIMIT { format!("{}; echo done", &s[..LIMIT]) } else { s };
+        let nl = |s: &str| s.replace('⏎', "\n");
+        let rows: Vec<Vec<&str>> = include_str!("../../../test/hooks/hook-time-budget.cases.tsv").lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect()).collect();
+        let frags: Vec<String> = rows.iter().filter(|r| r[0] == "frag").map(|r| nl(r[3])).collect();
+        let mut out = Vec::new();
+        for r in &rows {
+            match r[0] {
+                "rep" => {
+                    let mut s = String::new();
+                    for p in &r[3..] {
+                        let (n, sep, unit) = match p.find(['*', '+']) {
+                            Some(k) if p[..k] == *"fill" || (k > 0 && p[..k].bytes().all(|b| b.is_ascii_digit())) => (&p[..k], &p[k..k + 1], &p[k + 1..]),
+                            _ => {
+                                if !s.is_empty() { s.push(' '); }
+                                s.push_str(&nl(p));
+                                continue;
+                            }
+                        };
+                        let max = if n == "fill" { usize::MAX } else { n.parse().unwrap() };
+                        let mut piece = String::new();
+                        let mut i = 0;
+                        while i < max && s.len() + piece.len() <= LIMIT {
+                            if i > 0 && sep == "*" { piece.push(' '); }
+                            piece.push_str(&nl(unit).replace("{i}", &i.to_string()));
+                            i += 1;
+                        }
+                        if !s.is_empty() { s.push(' '); }
+                        s.push_str(&piece);
+                    }
+                    out.push((r[1].to_string(), r[2].to_string(), fit(s)));
+                }
+                "rand" => {
+                    let mut st: u32 = r[1].parse().unwrap();
+                    let mut rnd = || {
+                        st = st.wrapping_add(0x6d2b79f5);
+                        let mut t = st;
+                        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+                        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+                        ((t ^ (t >> 14)) as f64) / 4294967296.0
+                    };
+                    for k in 0..r[3].parse::<usize>().unwrap() {
+                        let mut s = String::new();
+                        let mut i = 0;
+                        while s.len() <= LIMIT {
+                            if i > 0 { s.push(' '); }
+                            s.push_str(&frags[(rnd() * frags.len() as f64) as usize].replace("{i}", &i.to_string()));
+                            i += 1;
+                        }
+                        out.push((format!("rand-{}-{}", r[1], k), r[2].to_string(), fit(s)));
+                    }
+                }
+                "frag" => {}
+                k => panic!("bilinmeyen tür: {k}"),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn time_budget_table() {
+        let t = Tmp::new("tb");
+        let (kb, vh, cwd) = (format!("{}/kb", t.root), format!("{}/vh", t.root), t.cwd());
+        std::fs::create_dir_all(format!("{vh}/dist/hooks")).unwrap();
+        std::fs::create_dir_all(&kb).unwrap();
+        // hedef < 1 sn, kabul 2 sn (CI makine payı dahil); test profili optimize derlenir (Cargo.toml [profile.test] opt-level = 2)
+        let limit = 2_000;
+        let cases = time_budget_cases();
+        assert!(cases.len() > 60 && cases.iter().filter(|c| c.0.starts_with("rand-")).count() >= 32);
+        for (name, expect, cmd) in &cases {
+            assert!(cmd.len() <= crate::push_guard::MAX_WORKER_CMD, "{name}");
+            let t0 = std::time::Instant::now();
+            let _ = crate::push_guard::check_worker_push(cmd, Some("T20261129-99"));
+            let r = check_worker_mode("Bash", &input(&[("command", cmd)]), Some(&kb), Some(&vh), Some(&cwd)).unwrap();
+            assert!(t0.elapsed().as_millis() < limit, "{name}: {} ms", t0.elapsed().as_millis());
+            match expect.as_str() {
+                "deny" => assert!(r.is_some(), "reddedilmeliydi: {name}"),
+                "allow" => assert_eq!(r, None, "geçmeliydi: {name}"),
+                _ => {}
+            }
+        }
     }
 
     // K1 (T20261128-01): test/hooks/mode-guard.test.ts APFS ad eşdeğerleri

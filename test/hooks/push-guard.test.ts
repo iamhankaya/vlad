@@ -74,6 +74,31 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
     for (const cmd of ["git add http-push.c", "git log --oneline -- http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l", "git config --get remote.origin.url", "cat docs/git-send-pack.md", "git -C $(echo ')') status"])
       expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
   });
+  it("T20261130-03 R2: config değeri yalnız gönderimi etkileyen anahtarlarda (alias./url./remote./include) taranır; dinamik anahtar fail-closed", () => {
+    for (const cmd of [`git config x "$(git config y)"`, `git config user.name "$(git config user.email)"`, "git config --global user.name `whoami`", `git config --get user.name "$(echo x)"`, `git config x "$(git config y)" 2>&1`, `git config -f x core.y "$(git config z)"`, `git config set user.name "$(id -un)"`,
+      "git config --rename-section old new", "git config --remove-section alias", "git config x.y $KV", "git config --global user.name $N", "git config -- x $KV", "git config branch.x.merge \"$u\"", "git config x 2> $f"])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+    for (const cmd of [
+      "git config alias.p '!git push'", "git config --global alias.p '!git push origin main'", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", `git config alias.sp "$(echo send-pack)"`,
+      "git config --global Alias.sp send-pack", "git config -f x alias.sp send-pack", "git config set alias.sp send-pack", `git config "$(echo alias.sp)" send-pack`, "git config $k send-pack", "git config $k $v",
+      `git config url.x.insteadOf "$(echo send-pack)"`, `git config remote.o.pushurl "$(x)"`, "git config include.path send-pack", `git config x "$(git send-pack origin main)"`,
+      // review: değer alan seçenek (kısa/önek) anahtar konumunu kaydırır; rename-section; çalıştırılabilir anahtarlar; değer aile adı
+      `git config -t path "$(echo alias.sp)" send-pack`, `git config set -t path "$(echo alias.sp)" send-pack`, `git config --typ path "$(echo alias.sp)" send-pack`, `git config --fil .git/config "$(echo alias.sp)" send-pack`,
+      `git config --comm c "$(echo alias.sp)" send-pack`, "git config -t path $k send-pack", "git config $(echo alias.sp send-pack)",
+      "git config --rename-section x alias", "git config rename-section x Alias", "git config --rename-section x $s", "git config rename-section x url.y",
+      "git config credential.helper '!git send-pack origin main'", "git config core.pager '$(echo git) send-pack origin main'", "git config core.sshCommand '`echo git` send-pack origin main'",
+      // tur 2 (kör inceleme): son konumsal dinamik, öncesinde gerçek statik anahtar yok → sözcük bölünmesi anahtar+değer üretir
+      "git config set $(printf 'alias.%s %s-pack' sp send)", "git config -f .git/config $(printf 'alias.%s %s-pack' sp send)", "git config --type path $(printf 'alias.%s %s-pack' sp send)",
+      "git config --comment c $(printf 'alias.%s %s-pack' sp send)", "git config --default d $(printf 'alias.%s %s-pack' sp send)", "git config set --local $(printf 'alias.%s %s-pack' sp send)",
+      "git config set $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi .git/config $(cat k.txt)", "git config --val v $(cat k.txt)", "git config --blob b $(cat k.txt)",
+      // dinamik seçenek argümanı sözcük bölünmesiyle konumu kaydırır (`--type $v alias` → `--type path alias.sp send-pack alias`)
+      "git config --type $v alias", "git config -f $(printf '.git/config alias.sp send-pack') x", "git config -- x.y $(cat k) z",
+      // tur 3 (kör inceleme): tek harfli uzun önek ve kısa seçenek demeti değer alır
+      "git config --t path $(printf 'alias.%s %s-pack' sp send)", "git config set --t path $(cat k.txt)", "git config --c x $(cat k.txt)", "git config --d x $(cat k.txt)", "git config --v x $(cat k.txt)",
+      "git config -zt path $(cat k.txt)", "git config -zf .git/config $(cat k.txt)", "git config set -zt path $(cat k.txt)", "git config -lf .git/config $(cat k.txt)", "git config --c '>' $(cat k.txt)",
+      "git config x.sp send-pack", `git config x.sp '!git send-pack origin main'`, // `git config x.sp "$(echo …)"` serbest: tehlikeli adım rename-section (ret)
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+  });
   it("tur 2: sınırın (16 KB) hemen altındaki en kötü girdiler push-guard ve mode-guard'da 1 sn altında", () => {
     const fit = (s: string) => s.slice(0, MAX_WORKER_CMD - 40) + "; echo done";
     const worst = [

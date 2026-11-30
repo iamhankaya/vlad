@@ -23,8 +23,14 @@ export const fold = (s: string): string => s.replace(/[ſKßẞﬀ-ﬆ]/g, (c)
 const norm = (p: string): string => fold(p.replace(/\\/g, "/").replace(/\/+$/, "")).toLowerCase();
 /** Tam realpath; yok/dangling ise ata dizini çözer, son bileşen symlink ise hedefini izler (yazma araçları symlink üzerinden de gizli dizine inemez). */
 let memo: Map<string, string> | null = null; // yalnız tek checkWorkerMode çağrısı boyunca (dosya sistemi o sürede değişmiş sayılmaz)
+/** T20261130-03 tur 2: yol bileşen üst sınırı (Rust `MAX_PATH_SEGMENTS`). Aşımda ret — yığın taşmasına (catch yolu: yalnız tetik sözcükte ret) bırakılmaz. */
+const MAX_PATH_SEGMENTS = 256;
+class PathTooDeep extends Error {}
+const PATH_TOO_DEEP_WHY = `${WHY} (yol çok derin: en çok ${MAX_PATH_SEGMENTS} bileşen)`;
 function real(p: string, depth = 0): string {
   const abs = resolve(p);
+  let n = 0;
+  for (let i = 0; i < abs.length; i++) if ((abs[i] === "/" || abs[i] === "\\") && ++n > MAX_PATH_SEGMENTS) throw new PathTooDeep();
   const hit = depth === 0 ? memo?.get(abs) : undefined;
   if (hit !== undefined) return hit;
   const out = realUncached(abs, depth);
@@ -35,7 +41,7 @@ function realUncached(abs: string, depth: number): string {
   try { return realpathSync.native(abs); } catch { /* yok ya da dangling */ }
   const parent = dirname(abs);
   const base = parent === abs ? abs : join(real(parent, depth), basename(abs));
-  if (depth < 8) { try { if (lstatSync(base).isSymbolicLink()) return real(resolve(dirname(base), readlinkSync(base)), depth + 1); } catch { /* symlink değil */ } }
+  if (depth < 8) { try { if (lstatSync(base).isSymbolicLink()) return real(resolve(dirname(base), readlinkSync(base)), depth + 1); } catch (e) { if (e instanceof PathTooDeep) throw e; /* symlink değil */ } } // derin bağ hedefi yutulmaz (T20261130-03 tur 3)
   return base;
 }
 const GLOB = /[*?[]/;
@@ -45,8 +51,18 @@ function globHits(base: string, name: string): boolean { return globHit1(base, n
 function globHit1(base: string, name: string): boolean {
   if (!GLOB.test(base)) return base.toLowerCase() === name;
   if (base.startsWith("*")) return false; // shortcut: `*.json` / `*` (rm *.json) çalışanın kendi dosyalarıdır; baş harfi bilinen joker (mod?.json) denetlenir
-  const re = bracketLoose(base).replace(/[.+^${}()|\\]/g, "\\$&").replace(/\[[^\]]*\]/g, ".").replace(/\[/g, "\\[").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const re = bracketDot(bracketLoose(base).replace(/[.+^${}()|\\]/g, "\\$&")).replace(/\[/g, "\\[").replace(/\*/g, ".*").replace(/\?/g, ".");
   try { return new RegExp(`^${re}$`, "i").test(name); } catch { return true; }
+}
+/** `s.replace(/\[[^\]]*\]/g, ".")` ile aynı, doğrusal (F-vlad-427: kapanmamış `[` dizisinde regex her konumdan sona tarıyordu, 16 KB'ta 11 sn). */
+function bracketDot(s: string): string {
+  let out = "", i = 0;
+  for (;;) {
+    const o = s.indexOf("[", i), c = o < 0 ? -1 : s.indexOf("]", o + 1);
+    if (c < 0) return out + s.slice(i); // sonrasında `]` yok: kalan hiçbir `[` eşleşemez
+    out += s.slice(i, o) + ".";
+    i = c + 1;
+  }
 }
 /** F-vlad-287: imzalı mod belirtecinin anahtarı (gizli dizin); hook en iyi çaba katmanı, gerçek sınır CLI'daki belirteç doğrulaması. */
 const SECRET = /\.vlad-secret/i; // `mode.key` tek başına aranmaz (grep/commit mesajı yanlış pozitifi); parçalı yol/joker kaçışı en iyi çaba sınırı
@@ -390,6 +406,12 @@ function cdOf(seg: string): { target?: string } | null {
   const t = w[k];
   return t === undefined || /^\d*[<>]/.test(t) ? {} : { target: t.replace(/[;)]+$/, "") };
 }
+/** F-vlad-426: olası cwd adayı üst sınırı (başlangıç dahil). Her yazıcı belirteç her adaya karşı denetlenir (aday × belirteç); sınırsız liste 16 KB'ta 10 sn kanca zaman aşımını aşıyordu. */
+const MAX_CWD_CANDIDATES = 8;
+/** F-vlad-426: tek çağrıda en çok (belirteç × aday cwd) yol denetimi; aşılırsa ret (zaman aşımı fail-open yerine). Gerçek komut (≪ 4 KB, ≤ 8 aday) ≪ bu sayı. Rust: `PATH_CHECK_BUDGET`. */
+const PATH_CHECK_BUDGET = 12_000;
+let pathChecks = 0; // checkWorkerMode başında sıfırlanır (`bash -c` iç içe denetimleri dahil tüm çağrı)
+const overBudget = (): string | null => (++pathChecks > PATH_CHECK_BUDGET ? `${WHY} (komut çok karmaşık: yol denetimi bütçesi ${PATH_CHECK_BUDGET} aşıldı)` : null);
 const RELATIVE_PROTECTED_NAME = ["settings.json", "settings.local.json", "vlad.config.json", "vlad.config.local.json"];
 
 function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: number): string | null {
@@ -398,12 +420,13 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     if (inner && depth < 3) { const r = checkBash(inner, kbDir, ctx0, depth + 1); if (r) return r; }
   }
   cmd = altLoose(cmd);
-  let cwdUnknown = false;
+  let cwdUnknown = false, cdOverflow = false; // cdOverflow: aday sınırı aşıldı; ilk yol denetiminde ret (yapışkan)
+  const guardCost = (): string | null => (cdOverflow ? `${WHY} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok ${MAX_CWD_CANDIDATES - 1})` : overBudget());
   let ctxs: GuardCtx[] = [ctx0]; // olası cwd'ler: `cd` kesin kapsamdaysa değiştirir, alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
   if (secretHit(cmd)) return `${WHY} (anahtar: gizli mod anahtarına dokunulamaz)`; // okuma bağlamı dahil: anahtarı sızdırmak da yetki sayılır
   // Windows: segments() ters eğik çizgiyi kabuk kaçışı sayıp siler (C:\Users → C:Users); sürücü harfli joker yolları kaçmasın diye ham sözcükler de denetlenir (yalnız daha sıkı)
   const foldedCmd = fold(cmd).replace(STD_WRITE, "");
-  const rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean);
+  let rawToks = cmd.split(/[\s;&|()]+/).filter(Boolean); // segmentten bağımsız: ilk denetimden sonra boşaltılır (T20261130-03 tur 2: segment × sözcük karesel)
   const heredocInterp = HEREDOC.test(cmd) && INTERP.test(fold(cmd)); // heredoc gövdesi ayrı segment: yorumlayıcı komutunun tüm segmentleri yazıcı sayılır, okuma beyaz listesi yok
   const allSegs = segmentsEx(cmd);
   const protVars = protectedVars(allSegs.map((x) => x.s), kbDir, ctx0);
@@ -426,6 +449,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     const toks = scan.split(SEP_TOKEN).filter((t) => Boolean(t) && !rs?.drop.has(t)).flatMap((t) => (bracketed ? bracketParts(t) : [t])); // F-vlad-350: yorumlayıcı yalnız yazma göstergesiyle. K1:ſed, baſh, inſtall, awK
     const redirectTargets = [...clean.matchAll(/>[>|&]?\s*([^\s;&|<>()]+)/g)].map((x) => x[1]!); // `>|` noclobber (F-vlad-412)
     for (const t of [...clean.split(/\s+/), ...rawToks]) if (globReachesSecret(t)) return `${WHY} (anahtar: joker gizli dizine açılabilir: ${t})`;
+    rawToks = []; // ham sözcükler bir kez denetlendi (sonuç segmente bağlı değil)
     const destroy = DESTROY.test(foldedClean), copyish = COPYISH.test(foldedClean);
     // kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır); hedeften emin olunamazsa (null) tüm argümanlar denetlenir
     const copyNames = copyish && !destroy ? [...foldedClean.matchAll(COPY_CMD)].map((m) => m[1]!.toLowerCase()) : [];
@@ -436,6 +460,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     for (const t of tools ? [...toks, ...scan.split(/\s+/).filter((x) => x.includes("{") && !rs?.drop.has(x)), ...redirectTargets] : redirectTargets) {
       let hit: string | null = null;
       for (const ctx of ctxs) { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
+        const ob = guardCost(); if (ob) return ob;
         hit = protectedPath(t, kbDir, ctx, true) ?? (kbUnder(t) ? "kb" : null) ?? (tools && (destroy || copyish) && (dests === null || dests.some((w) => w === t || w.includes(t))) ? dirProtected(t, kbDir, ctx, destroy) : null) ?? (interp && rs === null ? dirProtected(t, kbDir, ctx, false) : null); // yazıcı yorumlayıcıda korunan dizinin kendisi (`shutil.rmtree('~/.claude')`, `rm_rf`)
         if (hit) break;
       }
@@ -448,6 +473,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     if (tools && cinfo) { // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı uygulanmaz)
       // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
       for (const { c: cand, s: src } of cinfo.synth) for (const ctx of ctxs) {
+        const ob = guardCost(); if (ob) return ob;
         const content = src === CONTENT_SRC, srcProt = !content && dirProtected(src, kbDir, ctx, false, false) !== null;
         let h = dirProtected(cand, kbDir, ctx, content, !content && !srcProt);
         if (!h && srcProt && fold(basename(cand)).toLowerCase() === ".claude") { // gerçek `.claude` çalışma dizinine/atasına kopyalanırsa orada `.claude/settings.json` oluşur (N2)
@@ -465,7 +491,10 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
       else cwdUnknown = true;
       if (next !== null) {
         const certain = (post === ";" || post === "\n" || post === "&&") && !"(`|".includes(pre || " ") && !seg.includes(")");
-        ctxs = certain ? [{ ...ctxs[ctxs.length - 1]!, cwd: next }] : [...ctxs, { ...ctxs[ctxs.length - 1]!, cwd: next }];
+        const nc = { ...ctxs[ctxs.length - 1]!, cwd: next };
+        const nx = certain ? [nc] : [...ctxs.filter((x) => x.cwd !== next), nc]; // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
+        // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret — ama yalnız sonra bir yol denetimi (yazıcı belirteç/yönlendirme) gelirse (review: `(cd pN && npm test) && …` × 8)
+        if (nx.length > MAX_CWD_CANDIDATES) cdOverflow = true; else ctxs = nx;
       }
     }
   }
@@ -562,6 +591,13 @@ function segMatch1(globSeg: string, name: string): boolean {
 }
 function globReachesSecret(tok: string): boolean {
   if (!/[*?[{]/.test(tok) || !/^\{?(~|\$\{?HOME\}?|\/|[A-Za-z]:[\\/])/.test(tok)) return false; // Windows sürücü harfli mutlak yol da (C:\… / C:/…); review tur 2: `{~/…,x}`
+  const key = "\0glob\0" + tok, m = memo?.get(key); // T20261130-03 tur 2: aynı sözcük (`~*;` × N) bir kez açılır
+  if (m !== undefined) return m === "1";
+  const r = globReachesSecretUncached(tok);
+  memo?.set(key, r ? "1" : "0");
+  return r;
+}
+function globReachesSecretUncached(tok: string): boolean {
   const forms = [sdir(), real(sdir())].map((d) => d.replace(/\\/g, "/").split("/").filter(Boolean));
   const alts = braceExpand(seqLoose(expand(tok.replace(/\\/g, "/"))));
   if (braceCapped(alts)) return true; // açılım sınırı: fail-closed
@@ -642,9 +678,10 @@ function pathForms(t: string, ctx: GuardCtx): string[][] | null {
 /** null = serbest, string = ret nedeni. `kbDir` null ise (çözülemedi) `mode.json` adlı her yazma reddedilir. */
 export function checkWorkerMode(tool: string, input: Record<string, unknown> | undefined, kbDir: string | null, ctx: GuardCtx = {}): string | null {
   memo = new Map();
+  pathChecks = 0;
   // K1: girdi ham kalır (realpath/lstat/readlink ham adla: Linux/NTFS/harf duyarlı APFS'te ſx ≠ sx); APFS katlaması yalnız
   // karşılaştırmalarda: norm, globHits, segMatches, `.claude` / WRITE_TOOL / MODE_CMD / SHELL_C eşleşmeleri
-  try { return check(tool, input, kbDir, ctx); } finally { memo = null; }
+  try { return check(tool, input, kbDir, ctx); } catch (e) { if (e instanceof PathTooDeep) return PATH_TOO_DEEP_WHY; throw e; } finally { memo = null; }
 }
 function check(tool: string, input: Record<string, unknown> | undefined, kbDir: string | null, ctx: GuardCtx): string | null {
   if (tool === "Bash") return checkBash(typeof input?.command === "string" ? input.command : "", kbDir, ctx, 0);
