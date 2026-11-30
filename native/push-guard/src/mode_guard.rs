@@ -227,8 +227,10 @@ impl<'a> Guard<'a> {
             if sys::lstat_is_symlink(&base) == Some(true) {
                 if let Some(link) = sys::readlink(&base) {
                     if let Ok(target) = resolve(&[&dirname(&base), &link]) {
-                        if let Ok(r) = self.real(&target, depth + 1) {
-                            return Ok(r);
+                        match self.real(&target, depth + 1) {
+                            Ok(r) => return Ok(r),
+                            Err(e) if e == PATH_TOO_DEEP => return Err(e), // derin bağ hedefi yutulmaz (TS PathTooDeep yeniden fırlatılır)
+                            Err(_) => {}
                         }
                     }
                 }
@@ -1661,6 +1663,26 @@ mod tests {
         }
         let cmd = format!("ls > {}; vlad task log x", deep(20000));
         assert_eq!(check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(KB), Some(HOME), Some("/work/wt")).unwrap().as_deref(), Some(deep_why.as_str()));
+    }
+
+    // T20261130-03 tur 3: bağ hedefi MAX_PATH_SEGMENTS'i aşınca PATH_TOO_DEEP symlink dalında yutulmaz (TS mode-guard-bypass eşi)
+    #[test]
+    fn deep_symlink_target_not_swallowed() {
+        let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("pg-rs-lnk-{}", std::process::id()));
+        let deep = tmp.join("dp").join(vec!["a"; 300].join("/"));
+        std::fs::create_dir_all(&deep).unwrap();
+        let wt = tmp.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::os::unix::fs::symlink(tmp.join("kb-yok/mode.json"), deep.join("s")).unwrap();
+        std::os::unix::fs::symlink(deep.join("s"), wt.join("lnk")).unwrap();
+        let w = wt.to_str().unwrap();
+        let deep_why = format!("{} (yol çok derin: en çok {} bileşen)", WHY, MAX_PATH_SEGMENTS);
+        let r = check_worker_mode("Write", &input(&[("file_path", &format!("{w}/lnk"))]), Some(KB), Some(HOME), Some(w));
+        let b = check_worker_mode("Bash", &input(&[("command", "tee lnk")]), Some(KB), Some(HOME), Some(w));
+        assert!(tmp.starts_with(std::fs::canonicalize(std::env::temp_dir()).unwrap()));
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(r.unwrap().as_deref(), Some(deep_why.as_str()));
+        assert_eq!(b.unwrap().as_deref(), Some(deep_why.as_str()));
     }
 
     #[test]

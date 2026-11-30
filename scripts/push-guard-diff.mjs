@@ -114,6 +114,7 @@ const T03 = [
   cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " echo ok", cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " tee x", cdChain(20, (i) => `cd /w/p${i} || exit 1; make;`),
   // tur 2 (kör inceleme): config anahtar konumu, ham joker × segment, derin yol
   "git config set $(printf 'alias.%s %s-pack' sp send)", "git config -f .git/config $(cat k.txt)", "git config --type path $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi x $(cat k)", "git config --get user.name x", "git config --type $v alias", "git config -- x.y $(cat k) z", "git config -- -t x $v", "git config x 2> $f", "git config --type=$v x",
+  "git config --t path $(cat k.txt)", "git config --c x $(cat k)", "git config -zt path $(cat k)", "git config -lf x $(cat k)", "git config -tpath $(cat k)", "git config -ft x $(cat k)", "git config --c '>' $(cat k)",
   "~*;".repeat(3000) + "tee ~/.claude/settings.json", "~/{a,b};".repeat(1500) + "tee x", "~*;".repeat(3000) + "echo ok", "cd " + "a/".repeat(300) + "; tee x", "cd " + "a/".repeat(300) + "; ls", "cd /" + "a/".repeat(250) + "; tee x", "tee /" + "a/".repeat(300) + "x",
 ];
 const pushCmds = [

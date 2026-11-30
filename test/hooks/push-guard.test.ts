@@ -93,6 +93,9 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
       "git config set $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi .git/config $(cat k.txt)", "git config --val v $(cat k.txt)", "git config --blob b $(cat k.txt)",
       // dinamik seçenek argümanı sözcük bölünmesiyle konumu kaydırır (`--type $v alias` → `--type path alias.sp send-pack alias`)
       "git config --type $v alias", "git config -f $(printf '.git/config alias.sp send-pack') x", "git config -- x.y $(cat k) z",
+      // tur 3 (kör inceleme): tek harfli uzun önek ve kısa seçenek demeti değer alır
+      "git config --t path $(printf 'alias.%s %s-pack' sp send)", "git config set --t path $(cat k.txt)", "git config --c x $(cat k.txt)", "git config --d x $(cat k.txt)", "git config --v x $(cat k.txt)",
+      "git config -zt path $(cat k.txt)", "git config -zf .git/config $(cat k.txt)", "git config set -zt path $(cat k.txt)", "git config -lf .git/config $(cat k.txt)", "git config --c '>' $(cat k.txt)",
       "git config x.sp send-pack", `git config x.sp '!git send-pack origin main'`, // `git config x.sp "$(echo …)"` serbest: tehlikeli adım rename-section (ret)
     ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
   });

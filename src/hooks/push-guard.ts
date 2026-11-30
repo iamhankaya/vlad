@@ -93,10 +93,13 @@ function configScope(t: string[], from: number, sep: (x: string) => boolean): 0 
 }
 /** `git config` fiilleri (git ≥ 2.46): anahtar konumu bunlardan sonraki ilk konumsaldır. */
 const CFG_SUB = new Set(["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool", "get-regexp", "get-urlmatch"]);
-/** Sonraki sözcüğü değer olarak alan seçenek: `-f`/`-t` ya da `--file|type|default|comment|blob|value|url` (parse-options tekil öneki dahil, `=` yoksa). */
+/**
+ * Sonraki sözcüğü değer olarak alan seçenek. Uzun: `--file|type|default|comment|blob|value|url` ve parse-options öneki (tek harf dahil: `--t`, `--c`; `=` yoksa).
+ * Kısa: `-f`/`-t` ya da değer almayan bayrak demetinin sonunda (`-zt`, `-lf`); `-tpath`/`-fx` yapışık değerdir, sonraki sözcüğü almaz.
+ */
 function cfgValOpt(a: string): boolean {
-  if (a === "-f" || a === "-t") return true;
-  if (!a.startsWith("--") || a.includes("=") || a.length < 4) return false;
+  if (/^-[a-eg-su-zA-Z]*[ft]$/.test(a)) return true;
+  if (!a.startsWith("--") || a.includes("=") || a.length < 3) return false;
   const p = lowerAscii(a.slice(2));
   return ["file", "type", "default", "comment", "blob", "value", "url"].some((n) => n.startsWith(p));
 }

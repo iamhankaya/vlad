@@ -210,8 +210,14 @@ fn config_scope(t: &[String]) -> u8 {
 const CFG_SUB: [&str; 11] = ["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool", "get-regexp", "get-urlmatch"];
 /// Sonraki sözcüğü değer olarak alan seçenek (TS `cfgValOpt`; parse-options tekil öneki dahil, `=` yoksa).
 fn cfg_val_opt(a: &str) -> bool {
-    if a == "-f" || a == "-t" { return true; }
-    if !a.starts_with("--") || a.contains('=') || a.chars().count() < 4 { return false; }
+    // kısa: `-f`/`-t` ya da değer almayan bayrak demetinin sonunda (`-zt`, `-lf`); TS `/^-[a-eg-su-zA-Z]*[ft]$/`
+    if let Some(r) = a.strip_prefix('-') {
+        if let Some(last) = r.chars().last() {
+            let head = &r[..r.len() - last.len_utf8()];
+            if (last == 'f' || last == 't') && head.chars().all(|c| c.is_ascii_alphabetic() && c != 'f' && c != 't') { return true; }
+        }
+    }
+    if !a.starts_with("--") || a.contains('=') || a.chars().count() < 3 { return false; }
     let p = a[2..].to_ascii_lowercase();
     ["file", "type", "default", "comment", "blob", "value", "url"].iter().any(|n| n.starts_with(p.as_str()))
 }
@@ -477,6 +483,8 @@ mod tests {
             "git config --comment c $(printf 'alias.%s %s-pack' sp send)", "git config --default d $(printf 'alias.%s %s-pack' sp send)", "git config set --local $(printf 'alias.%s %s-pack' sp send)",
             "git config set $(cat k.txt)", "git config set `cat k.txt`", "K='alias.sp send-pack'; git config set $K", "git config --fi .git/config $(cat k.txt)", "git config --val v $(cat k.txt)", "git config --blob b $(cat k.txt)",
             "git config --type $v alias", "git config -f $(printf '.git/config alias.sp send-pack') x", "git config -- x.y $(cat k) z",
+            "git config --t path $(printf 'alias.%s %s-pack' sp send)", "git config set --t path $(cat k.txt)", "git config --c x $(cat k.txt)", "git config --d x $(cat k.txt)", "git config --v x $(cat k.txt)",
+            "git config -zt path $(cat k.txt)", "git config -zf .git/config $(cat k.txt)", "git config set -zt path $(cat k.txt)", "git config -lf .git/config $(cat k.txt)", "git config --c '>' $(cat k.txt)",
             "git config x.sp send-pack", "git config x.sp '!git send-pack origin main'"] {
             assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
         }

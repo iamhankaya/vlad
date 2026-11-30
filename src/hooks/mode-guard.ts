@@ -41,7 +41,7 @@ function realUncached(abs: string, depth: number): string {
   try { return realpathSync.native(abs); } catch { /* yok ya da dangling */ }
   const parent = dirname(abs);
   const base = parent === abs ? abs : join(real(parent, depth), basename(abs));
-  if (depth < 8) { try { if (lstatSync(base).isSymbolicLink()) return real(resolve(dirname(base), readlinkSync(base)), depth + 1); } catch { /* symlink değil */ } }
+  if (depth < 8) { try { if (lstatSync(base).isSymbolicLink()) return real(resolve(dirname(base), readlinkSync(base)), depth + 1); } catch (e) { if (e instanceof PathTooDeep) throw e; /* symlink değil */ } } // derin bağ hedefi yutulmaz (T20261130-03 tur 3)
   return base;
 }
 const GLOB = /[*?[]/;
