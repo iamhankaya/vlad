@@ -119,6 +119,12 @@ const pushCmds = [
   `git -c "alias.x=!git send-pack origin main" x`, "git${IFS}send-pack origin main", "git $IFS send-pack origin main", "echo $(git send-pack origin main)", "git >/dev/null send-pack origin main", "git > /dev/null send-pack origin main",
   "git 2>&1 send-pack origin main", "git -C $'/my dir' send-pack origin main", "git Send-Pack origin main", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git config user.name x",
   "$(git --exec-path)/git-send-pack origin main", `"$(git --exec-path)/git-send-pack" origin main`, "git -c alias.x=status x", "git -C /my\\ dir log -- send-pack.c", "bash -c 'git log -- http-push.c'", "git.exe status",
+  // tur 2: K1 config, K2 http-push dosya adı, K3, ANSI-C, süslü genişleme, xargs, dinamik alt komut, NAME=aile, genel boyut sınırı (16384 ± 1)
+  `${"git config ".repeat(1400)}; git push --force origin main`, "git -c Alias.x=http-push x", "git -c ALIAS.X=send-pack x origin main", "git {http-push,} https://h/r.git main", "git {send-pack,} origin main", "git $(echo http-push) https://h/r.git main",
+  "git $c origin main", String.raw`"C:\Program Files\Git\cmd\git.exe" send-pack origin main`, "git send-pack>o origin main", "git send-pack.exe origin main", "git --exec-path send-pack origin main", "git -c a.b=$(echo ')') send-pack origin main",
+  String.raw`bash -c $'git\tsend-pack origin main'`, String.raw`bash -c $'git\x20http-push https://h/r.git main'`, "echo send-pack origin main | xargs git", "X=send-pack git --config-env=alias.x=X x origin main",
+  "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=send-pack git x origin main", "x=http-push; git ${x#http-} origin main", "git add http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l",
+  "echo " + "a".repeat(16384 - 5), "echo " + "a".repeat(16384 - 4), "echo " + "$(a) ".repeat(4000), "echo " + "$(a) ".repeat(30000), "echo é" + "é".repeat(16384 - 6), "echo é" + "é".repeat(16384 - 5),
   `git ${"-c ".repeat(42)}x; git push --force origin main`, `git ${"--git-dir ".repeat(300)}send-pack o m`, "git -c", "git -C", "git $(", "git `", "git --git-dir", "echo $(git send-pack", "git -c alias.=",
 ];
 const modeCmds = [

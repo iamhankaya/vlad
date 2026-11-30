@@ -21,6 +21,16 @@ describe.skipIf(!existsSync(hook))("push-guard hook (PreToolUse)", () => {
   it("çalışan olmayan oturumda dokunmaz", () => {
     expect(run(payload("git push origin main"), {}).status).toBe(0);
   });
+  it("genel boyut sınırı: çalışanda 16384 karakterden uzun Bash komutu ayrıştırılmadan reddedilir (2); sınırda geçer; ana oturum etkilenmez", () => {
+    const t0 = Date.now();
+    const r = run(payload("echo " + "$(a) ".repeat(30000)));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/komut çok uzun.*betik/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(run(payload("echo " + "a".repeat(16384 - 5))).status).toBe(0);
+    expect(run(payload("echo " + "a".repeat(16384 - 4))).status).toBe(2);
+    expect(run(payload("echo " + "a".repeat(40000)), {}).status).toBe(0); // VLAD_TASK_ID yok, cwd "/" → ana oturum
+  });
   it("K1 (T20261127-25): 5×60 brace grubu kancayı askıda bırakmaz; ardından gelen push yine reddedilir (2)", () => {
     const g = `{${Array.from({ length: 60 }, (_, i) => `a${i}`).join(",")}}`;
     const t0 = Date.now();

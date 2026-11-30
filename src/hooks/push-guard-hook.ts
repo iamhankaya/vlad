@@ -19,7 +19,7 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => (raw += d));
 process.stdin.on("end", async () => {
   try {
-    const { checkWorkerPush } = await import("./push-guard.js");
+    const { checkWorkerPush, MAX_WORKER_CMD, CMD_TOO_LONG } = await import("./push-guard.js");
     const { checkWorkerMode, MODE_GUARD_TOOLS } = await import("./mode-guard.js");
     const j = JSON.parse(raw);
     const tool = j?.tool_name;
@@ -29,6 +29,8 @@ process.stdin.on("end", async () => {
     // F-vlad-287: çalışan = VLAD_TASK_ID (hook, Claude sürecinin ortamını miras alır; komuttaki `env -u` ona dokunmaz) ya da vlad/T… dalı ya da <repo>-wt/T… dizini
     const worker = id !== null || !!process.env.VLAD_TASK_ID?.trim() || (await import("../mode/guard.js")).inWorkerWorktreeDir(cwd);
     if (!worker) return; // ana VLAD / kullanıcı oturumu
+    const rawCmd = j?.tool_input?.command;
+    if (tool === "Bash" && typeof rawCmd === "string" && rawCmd.length > MAX_WORKER_CMD) return block(CMD_TOO_LONG); // ayrıştırmadan ret (hem push-guard hem mode-guard için)
     let kb: string | null = null, home: string | null = null;
     try { const h = await import("../kb/home.js"); home = h.getVladHome(); kb = h.resolveKbDir(home).dir; } catch { /* kb çözülemedi: mode.json yazımı fail-closed */ }
     const modeWhy = checkWorkerMode(tool, j.tool_input, kb, { vladHome: home, cwd });

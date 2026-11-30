@@ -11,7 +11,41 @@ fn re(cell: &'static OnceLock<Regex>, src: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(&js_re(src)).expect("statik regex"))
 }
 
-const LONG_ARG: [&str; 7] = ["--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env", "--attr-source"];
+const LONG_ARG: [&str; 6] = ["--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]; // `--exec-path` ayrı argüman almaz
+
+/// TS `decodeAnsiC` birebir: `$'…'` içeriğini çözer; çözülmüş `'` atılır.
+fn decode_ansi_c(body: &str) -> String {
+    let b: Vec<char> = body.chars().collect();
+    let mut o = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        let ch = b[i];
+        if ch != '\\' || i + 1 >= b.len() { o.push(ch); i += 1; continue; }
+        let n = b[i + 1];
+        i += 2;
+        match n {
+            'n' => o.push('\n'),
+            't' => o.push('\t'),
+            'r' => o.push('\r'),
+            'v' => o.push('\x0B'),
+            'f' => o.push('\x0C'),
+            'x' | 'u' | 'U' => {
+                let max = match n { 'x' => 2, 'u' => 4, _ => 8 };
+                let mut h = String::new();
+                while h.len() < max && i < b.len() && b[i].is_ascii_hexdigit() { h.push(b[i]); i += 1; }
+                if let Some(c) = u32::from_str_radix(&h, 16).ok().and_then(char::from_u32) { o.push(c); }
+            }
+            '0'..='7' => {
+                let mut d = String::from(n);
+                while d.len() < 3 && i < b.len() && ('0'..='7').contains(&b[i]) { d.push(b[i]); i += 1; }
+                if let Some(c) = u32::from_str_radix(&d, 8).ok().and_then(char::from_u32) { o.push(c); }
+            }
+            _ => o.push(n),
+        }
+    }
+    o.retain(|c| c != '\'');
+    o
+}
 
 fn is_family(x: &str) -> bool {
     let t = x.to_ascii_lowercase(); // harf duyarsız: APFS'te `git Send-Pack` git-send-pack'i bulur
@@ -51,7 +85,10 @@ fn tokenize(s: &str, group: bool) -> Vec<String> {
             let mut d = 0i32;
             let mut j = i + 1;
             while j < n {
-                if s[j] == '(' { d += 1; } else if s[j] == ')' { d -= 1; if d == 0 { break; } }
+                let q = s[j];
+                if q == '\'' || q == '"' {
+                    match (j + 1..n).find(|&k| s[k] == q) { Some(e) => j = e, None => break }
+                } else if q == '\\' { j += 1; } else if q == '(' { d += 1; } else if q == ')' { d -= 1; if d == 0 { break; } }
                 j += 1;
             }
             cur.push_str(&sl(i, j + 1));
@@ -96,7 +133,25 @@ fn redirect(o: &str) -> u8 {
     }
 }
 
+fn is_sep(x: &str) -> bool {
+    let mut it = x.chars();
+    matches!((it.next(), it.next()), (Some(c), None) if ";&|(){}".contains(c))
+}
+
+/// Yürütülebilir adı: son `/` ya da `\` sonrası, ASCII küçük harf, `.exe` atılmış.
+fn bin_of(tok: &str) -> String {
+    let n = tok.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    n.strip_suffix(".exe").map(str::to_string).unwrap_or(n)
+}
+
+thread_local! { static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+const WORK_LIMIT: usize = 600_000;
+/// Genel boyut sınırı (TS `MAX_WORKER_CMD` ile aynı): çalışanda bundan uzun Bash komutu ayrıştırılmadan reddedilir.
+pub const MAX_WORKER_CMD: usize = 16384;
+pub const CMD_TOO_LONG: &str = "komut çok uzun (en çok 16384 karakter); dosyaya yazıp betik olarak çalıştır";
+
 fn scan_tokens(t: &[String], depth: u32) -> bool {
+    let has_xargs = t.iter().any(|x| bin_of(x) == "xargs");
     for i in 0..t.len() {
         let tok = &t[i];
         if tok.starts_with("$(") || tok.starts_with('`') {
@@ -110,16 +165,22 @@ fn scan_tokens(t: &[String], depth: u32) -> bool {
             };
             if depth < 8 && scan_text(&inner, depth + 1) { return true; } // `$(git --exec-path)/git-send-pack` için ad denetimine de düşer
         }
-        let name = tok.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-        let bin = name.strip_suffix(".exe").unwrap_or(&name);
+        if let Some(eq) = tok.find('=') {
+            let nm = &tok[..eq];
+            let mut cs = nm.chars();
+            if eq > 0 && cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') && is_family(&tok[eq + 1..]) { return true; } // `X=send-pack git --config-env=…`, `GIT_CONFIG_VALUE_0=send-pack`
+        }
+        let bin_s = bin_of(tok);
+        let bin = bin_s.as_str();
         if bin.strip_prefix("git-").is_some_and(is_family) { return true; } // git-send-pack, /usr/lib/git-core/git-http-push
         if bin != "git" { continue; }
         let mut j = i + 1;
         while j < t.len() {
             let o = t[j].as_str();
+            if o == "{" { j += 1; continue; } // `git {send-pack,} …`
             if o == "-c" || o == "-C" {
                 if let (true, Some(v)) = (o == "-c", t.get(j + 1)) {
-                    if v.starts_with("alias.") && v.contains('=') && depth < 8 {
+                    if v.to_ascii_lowercase().starts_with("alias.") && v.contains('=') && depth < 8 {
                         let val = &v[v.find('=').unwrap() + 1..];
                         if scan_text(&format!("git {val}"), depth + 1) || scan_text(val.strip_prefix('!').unwrap_or(val), depth + 1) { return true; }
                     }
@@ -135,12 +196,19 @@ fn scan_tokens(t: &[String], depth: u32) -> bool {
                 _ => break,
             }
         }
-        if j < t.len() && is_family(&t[j]) { return true; }
-        if j < t.len() && t[j] == "config" && depth < 8 {
-            // `git config alias.sp send-pack` / `'!git send-pack …'`: takma ad kurmak sonraki çağrıyı gizler
-            for tk in t[j + 1..].iter().take_while(|x| !(x.chars().count() == 1 && ";&|(){}".contains(x.as_str()))) {
+        if j >= t.len() || is_sep(&t[j]) {
+            if has_xargs { return true; } // `echo send-pack … | xargs git`: alt komut girdiden gelir
+            continue;
+        }
+        let sub = t[j].split(['<', '>', ',']).next().unwrap_or("");
+        let sub = if sub.len() >= 4 && sub.is_char_boundary(sub.len() - 4) && sub[sub.len() - 4..].eq_ignore_ascii_case(".exe") { &sub[..sub.len() - 4] } else { sub };
+        if is_family(sub) { return true; } // `git send-pack>o`, `git {send-pack,}`
+        if t[j].starts_with('$') || t[j].starts_with('`') { return true; } // dinamik alt komut: ret
+        if t[j] == "config" && depth < 8 {
+            // `git config alias.sp send-pack` / `'!git send-pack …'`; sonraki `git` sözcüğüne kadar (o kendi turunda taranır) → doğrusal
+            for tk in t[j + 1..].iter().take_while(|x| !is_sep(x) && bin_of(x) != "git") {
                 let mut v = tk.as_str();
-                if v.starts_with("alias.") { if let Some(p) = v.find('=') { v = &v[p + 1..]; } }
+                if v.to_ascii_lowercase().starts_with("alias.") { if let Some(p) = v.find('=') { v = &v[p + 1..]; } }
                 let val = v.strip_prefix('!').unwrap_or(v);
                 if is_family(val) || scan_text(&format!("git {val}"), depth + 1) || scan_text(val, depth + 1) { return true; }
             }
@@ -151,7 +219,13 @@ fn scan_tokens(t: &[String], depth: u32) -> bool {
 
 /// Sözcükleme hem tırnak gruplayarak hem silerek yapılır; `${IFS}`/`$IFS` boşluk sayılır.
 fn scan_text(text: &str, depth: u32) -> bool {
-    let s = text.replace("${IFS}", " ").replace("$IFS", " ");
+    let w = WORK.with(|c| { c.set(c.get() + text.encode_utf16().count()); c.get() });
+    if w > WORK_LIMIT { return true; } // iş bütçesi aşıldı: fail-closed ret
+    static ANSI_C: OnceLock<Regex> = OnceLock::new();
+    let s = re(&ANSI_C, r"\$'((?:[^'\\]|\\(?s:.))*)'")
+        .replace_all(text, |c: &regex::Captures| format!("'{}'", decode_ansi_c(&c[1])))
+        .replace("${IFS}", " ")
+        .replace("$IFS", " ");
     scan_tokens(&tokenize(&s, true), depth) || scan_tokens(&tokenize(&s, false), depth)
 }
 
@@ -169,8 +243,9 @@ pub fn check_worker_push(command: &str, own_id: Option<&str>) -> Option<&'static
     let bare = re(&PG_NAME, "⟨b⟩(?i-u:push-guard)⟨b⟩").replace_all(&bare, "pg").into_owned();
     // F-vlad-425 (TS ile aynı): `http-push.c` yol adı push sözcüğü değil; gerçek `git http-push` aşağıdaki PUSH_FAMILY ile yakalanır
     static HP_NAME: OnceLock<Regex> = OnceLock::new();
-    let bare = re(&HP_NAME, "⟨b⟩http-push⟨b⟩").replace_all(&bare, "hp").into_owned();
+    let bare = re(&HP_NAME, r"⟨b⟩http-push\.").replace_all(&bare, "hp.").into_owned(); // K2: yalnız `http-push.c` gibi dosya adı
     // F-vlad-425 (K1): send-pack/http-push/remote-<yardımcı> git alt komutu konumunda ya da `git-<ad>` ikilisi; regex değil sözcük döngüsü (TS scanText ile aynı)
+    WORK.with(|w| w.set(0));
     let push_like = scan_text(c, 0);
     // F-vlad-405: TS `/\bgit\b/i` (non-unicode /i yalnız ASCII katlar = `(?i-u:…)`)
     if !push_like && (!re(&GIT, "⟨b⟩(?i-u:git)⟨b⟩").is_match(&bare) || !re(&PUSH, "⟨b⟩(?i-u:push)⟨b⟩").is_match(&bare)) {
@@ -264,6 +339,20 @@ mod tests {
             assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
         }
         for cmd in ["git config user.name x", "git config --get alias.p","git -c alias.x=status x", "git -C /my\\ dir log -- send-pack.c", "bash -c 'git log -- http-push.c'", "git.exe status", "echo $(git rev-parse HEAD)"] {
+            assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
+        }
+        // tur 2: K1 config karesel değil; K2 http-push yalnız dosya adı; K3; ANSI-C, süslü genişleme, xargs, dinamik alt komut, NAME=aile (TS test ile aynı)
+        for cmd in [
+            format!("{}; git push --force origin main", "git config ".repeat(3600)), "git -c Alias.x=http-push x".into(), "git -c ALIAS.X=send-pack x origin main".into(), "git {http-push,} https://h/r.git main".into(),
+            "git {send-pack,} origin main".into(), "git $(echo http-push) https://h/r.git main".into(), "git $c origin main".into(),
+            r#""C:\Program Files\Git\cmd\git.exe" send-pack origin main"#.into(), "git send-pack>o origin main".into(), "git send-pack.exe origin main".into(), "git --exec-path send-pack origin main".into(),
+            "git -c a.b=$(echo ')') send-pack origin main".into(), "git -C $(echo \")\") send-pack origin main".into(), r"bash -c $'git\tsend-pack origin main'".into(), r"bash -c $'git\x20http-push https://h/r.git main'".into(),
+            "echo send-pack origin main | xargs git".into(), "X=send-pack git --config-env=alias.x=X x origin main".into(),
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=send-pack git x origin main".into(), "x=http-push; git ${x#http-} origin main".into(),
+        ] {
+            assert!(check_worker_push(&cmd, Some(ID)).is_some(), "{:?}", &cmd[..cmd.len().min(60)]);
+        }
+        for cmd in ["git add http-push.c", "git log --oneline -- http-push.c", "git config alias.st status", "git -c alias.l='log --oneline' l", "git config --get remote.origin.url", "cat docs/git-send-pack.md", "git -C $(echo ')') status"] {
             assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
         }
         // K1 P1: doğrusal süre
