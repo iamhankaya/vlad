@@ -175,8 +175,10 @@ fn glob_hit1(base: &str, name: &str) -> bool {
                 rest = &rest[i + 1 + j + 1..];
             }
             None => {
-                r.push_str("\\["); // T20261130-01: kapanmamış `[` kabukta düz karakterdir (TS `.replace(/\[/g, "\\[")`); eskiden derlenemeyen regex "isabet" sayılıyordu
-                rest = &rest[i + 1..];
+                // T20261130-01: kapanmamış `[` kabukta düz karakterdir (TS `.replace(/\[/g, "\\[")`); eskiden derlenemeyen regex "isabet" sayılıyordu
+                // F-vlad-427: sonrasında `]` yok → kalan hiçbir `[` eşleşemez; tek geçişte kaçır (her `[`'den sona tarama karesel)
+                r.push_str(&rest[i..].replace('[', "\\["));
+                rest = "";
             }
         }
     }

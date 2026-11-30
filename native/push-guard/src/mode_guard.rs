@@ -17,6 +17,8 @@ pub const MODE_GUARD_TOOLS: [&str; 8] = ["Bash", "Edit", "Write", "MultiEdit", "
 const READ_TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
 pub const WHY: &str = "çalışan oturumu mod/koruma yazamaz: gece-bekçi modunu (kb mode.json), hook'u ve settings/vlad.config dosyalarını yalnız VLAD/kullanıcı değiştirir (ana VLAD'san ana repo dizininden çalıştır; çalışansan `vlad task ask` ile VLAD'a sor)";
 const SETTINGS: [&str; 2] = ["settings.json", "settings.local.json"];
+/// F-vlad-426: olası cwd adayı üst sınırı (başlangıç dahil; TS `MAX_CWD_CANDIDATES`). Her yazıcı belirteç her adaya karşı denetlenir (aday × belirteç).
+const MAX_CWD_CANDIDATES: usize = 8;
 
 fn re(cell: &'static OnceLock<Regex>, src: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(&js_re(src)).expect("statik regex"))
@@ -131,6 +133,13 @@ pub struct Guard<'a> {
     sd: RefCell<Option<String>>,
     /// açık `real` özyineleme derinliği (C1: yığın taşması süreci düşürür, çıkış 134 = fail-open)
     frames: Cell<u32>,
+    /// F-vlad-426: çağrı boyunca (belirteç, aday cwd) yol denetimi sayısı (TS `pathChecks`)
+    checks: Cell<u32>,
+}
+/// F-vlad-426: tek çağrıda en çok (belirteç × aday cwd) yol denetimi (TS `PATH_CHECK_BUDGET`); aşılırsa ret (zaman aşımı fail-open yerine).
+const PATH_CHECK_BUDGET: u32 = 12_000;
+fn budget_why() -> String {
+    format!("{} (komut çok karmaşık: yol denetimi bütçesi {} aşıldı)", WHY, PATH_CHECK_BUDGET)
 }
 
 /// TS'te V8 ~2700 ata düzeyinde (makineye bağlı) `RangeError: Maximum call stack size exceeded` fırlatır ve kanca catch
@@ -145,7 +154,12 @@ pub const MAX_REAL_FRAMES: u32 = 2000;
 
 impl<'a> Guard<'a> {
     pub fn new(kb: Option<&'a str>, vlad_home: Option<&'a str>, cwd: Option<&'a str>) -> Self {
-        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0) }
+        Guard { kb, vlad_home, cwd, vcwd: RefCell::new(None), memo: RefCell::new(HashMap::new()), sd: RefCell::new(None), frames: Cell::new(0), checks: Cell::new(0) }
+    }
+    /// Yol denetimi bütçesi: true = aşıldı (ret).
+    fn over_budget(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        self.checks.get() > PATH_CHECK_BUDGET
     }
 
     /// Etkin cwd: Bash içinde `cd <dizin>` sonrası sanal cwd (TS: `ctx.cwd` yerel geçersiz kılma), yoksa araç cwd'si.
@@ -407,6 +421,9 @@ impl<'a> Guard<'a> {
             for t in list {
                 let mut hit = None;
                 for cand in &cands { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
+                    if self.over_budget() {
+                        return Ok(Some(budget_why()));
+                    }
                     *self.vcwd.borrow_mut() = cand.clone();
                     hit = match self.protected_path(t, true)? {
                         Some(h) => Some(h),
@@ -440,6 +457,9 @@ impl<'a> Guard<'a> {
                 // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı yok)
                 for (cand, src) in &ci.1 {
                     for c in &cands {
+                        if self.over_budget() {
+                            return Ok(Some(budget_why()));
+                        }
                         *self.vcwd.borrow_mut() = c.clone();
                         // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
                         let content = src == CONTENT_SRC;
@@ -480,7 +500,12 @@ impl<'a> Guard<'a> {
                     if certain {
                         cands = vec![Some(n)];
                     } else {
+                        cands.retain(|c| c.as_deref() != Some(n.as_str())); // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
                         cands.push(Some(n));
+                    }
+                    if cands.len() > MAX_CWD_CANDIDATES {
+                        // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret
+                        return Ok(Some(format!("{} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok {})", WHY, MAX_CWD_CANDIDATES - 1)));
                     }
                 }
             }
@@ -1934,6 +1959,91 @@ mod tests {
             }
         }
         assert!(allow >= 15 && deny >= 15, "tablo küçük: allow={allow} deny={deny}");
+    }
+
+    /// F-vlad-426/427 (T20261130-03): test/hooks/hook-time-budget.cases.tsv üreteci (TS hook-time-budget.test.ts ile bit bit aynı girdiler).
+    fn time_budget_cases() -> Vec<(String, String, String)> {
+        const LIMIT: usize = crate::push_guard::MAX_WORKER_CMD - 40;
+        let fit = |s: String| if s.len() > LIMIT { format!("{}; echo done", &s[..LIMIT]) } else { s };
+        let nl = |s: &str| s.replace('⏎', "\n");
+        let rows: Vec<Vec<&str>> = include_str!("../../../test/hooks/hook-time-budget.cases.tsv").lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect()).collect();
+        let frags: Vec<String> = rows.iter().filter(|r| r[0] == "frag").map(|r| nl(r[3])).collect();
+        let mut out = Vec::new();
+        for r in &rows {
+            match r[0] {
+                "rep" => {
+                    let mut s = String::new();
+                    for p in &r[3..] {
+                        let (n, sep, unit) = match p.find(['*', '+']) {
+                            Some(k) if p[..k] == *"fill" || (k > 0 && p[..k].bytes().all(|b| b.is_ascii_digit())) => (&p[..k], &p[k..k + 1], &p[k + 1..]),
+                            _ => {
+                                if !s.is_empty() { s.push(' '); }
+                                s.push_str(&nl(p));
+                                continue;
+                            }
+                        };
+                        let max = if n == "fill" { usize::MAX } else { n.parse().unwrap() };
+                        let mut piece = String::new();
+                        let mut i = 0;
+                        while i < max && s.len() + piece.len() <= LIMIT {
+                            if i > 0 && sep == "*" { piece.push(' '); }
+                            piece.push_str(&nl(unit).replace("{i}", &i.to_string()));
+                            i += 1;
+                        }
+                        if !s.is_empty() { s.push(' '); }
+                        s.push_str(&piece);
+                    }
+                    out.push((r[1].to_string(), r[2].to_string(), fit(s)));
+                }
+                "rand" => {
+                    let mut st: u32 = r[1].parse().unwrap();
+                    let mut rnd = || {
+                        st = st.wrapping_add(0x6d2b79f5);
+                        let mut t = st;
+                        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+                        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+                        ((t ^ (t >> 14)) as f64) / 4294967296.0
+                    };
+                    for k in 0..r[3].parse::<usize>().unwrap() {
+                        let mut s = String::new();
+                        let mut i = 0;
+                        while s.len() <= LIMIT {
+                            if i > 0 { s.push(' '); }
+                            s.push_str(&frags[(rnd() * frags.len() as f64) as usize].replace("{i}", &i.to_string()));
+                            i += 1;
+                        }
+                        out.push((format!("rand-{}-{}", r[1], k), r[2].to_string(), fit(s)));
+                    }
+                }
+                "frag" => {}
+                k => panic!("bilinmeyen tür: {k}"),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn time_budget_table() {
+        let t = Tmp::new("tb");
+        let (kb, vh, cwd) = (format!("{}/kb", t.root), format!("{}/vh", t.root), t.cwd());
+        std::fs::create_dir_all(format!("{vh}/dist/hooks")).unwrap();
+        std::fs::create_dir_all(&kb).unwrap();
+        // hedef < 1 sn, kabul 2 sn (CI makine payı dahil); test profili optimize derlenir (Cargo.toml [profile.test] opt-level = 2)
+        let limit = 2_000;
+        let cases = time_budget_cases();
+        assert!(cases.len() > 60 && cases.iter().filter(|c| c.0.starts_with("rand-")).count() >= 32);
+        for (name, expect, cmd) in &cases {
+            assert!(cmd.len() <= crate::push_guard::MAX_WORKER_CMD, "{name}");
+            let t0 = std::time::Instant::now();
+            let _ = crate::push_guard::check_worker_push(cmd, Some("T20261129-99"));
+            let r = check_worker_mode("Bash", &input(&[("command", cmd)]), Some(&kb), Some(&vh), Some(&cwd)).unwrap();
+            assert!(t0.elapsed().as_millis() < limit, "{name}: {} ms", t0.elapsed().as_millis());
+            match expect.as_str() {
+                "deny" => assert!(r.is_some(), "reddedilmeliydi: {name}"),
+                "allow" => assert_eq!(r, None, "geçmeliydi: {name}"),
+                _ => {}
+            }
+        }
     }
 
     // K1 (T20261128-01): test/hooks/mode-guard.test.ts APFS ad eşdeğerleri
