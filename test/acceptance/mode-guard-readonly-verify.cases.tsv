@@ -1,0 +1,307 @@
+# T20261129-06 (doğrulama, F-vlad-350): T05 tablosundan (test/hooks/mode-guard-readonly.cases.tsv) bağımsız, tester'ın karşıt-girdi tablosu.
+# Biçim: <tür> TAB <sınıf> TAB <komut>. Yer tutucular: $KB (kb), $VH, $CWD (çalışan worktree), $SC (geçici scratchpad). `⏎` = satır sonu.
+# Tür: allow = geçmeli; deny = reddedilmeli (bugün doğru). allow-red / deny-red = BİLİNEN AÇIK: kanca bugün yanlış karar veriyor;
+#      testte `it.fails` (hata sürdüğü sürece yeşil, düzeltilince KIRMIZI olur → satırı allow/deny'a çevir). Bulgu kimlikleri kapanış raporunda.
+# Tüketici: test/acceptance/mode-guard-readonly-verify.test.ts (TS checkWorkerMode+checkWorkerPush ve Rust ikilisi, eşlik).
+# ---- allow: salt okuma/anma (bugün geçiyor; gerileme koruması) ----
+allow	ok-py	python3 -c "import json;d=json.load(open('$SC/memwatch.json'));print(d['rss_bytes'])"
+allow	ok-py	python3 -c "import json;print(json.load(open('$KB/mode.json'))['mode'])"
+allow	ok-py	vlad finding list --json | python3 -c "import sys,json;d=json.load(sys.stdin);print(d)"
+allow	ok-py	python3 -c "print(d['id'])"
+allow	ok-py	python3 -c "print(sorted(d, key=lambda r: r['n'])[:3])"
+allow	ok-py	python3 -c "print(d['a']['b'][0])"
+allow	ok-py	python3 -c "print({k: v[0] for k, v in d.items()})"
+allow	ok-py	python3 -c "import re;print(re.findall(r'[A-Z]-\w+', open('$KB/tasks/T1.md').read()))"
+allow	ok-py	python3 -c "import json;d=json.load(open('$KB/mode.json'));print(d.get('mode'), d['x'])"
+allow	ok-py	python3 -c "print(len(open('$KB/tasks/T1.md').readlines()))"
+allow	ok-py	python3 -c "for l in open('$KB/tasks/T1.md'): print(l)"
+allow	ok-py	python3 -I -c "import json;print(json.load(open('$KB/mode.json')))"
+allow	ok-py	cat $KB/mode.json | python3 -c "import sys,json;print(json.load(sys.stdin)['mode'])"
+allow	ok-node	node -e "console.log([1,2].map(x=>x*2))"
+allow	ok-node	node -e "const d=require('$SC/buckets.json');console.log(Object.entries(d).map(([k,v])=>k))"
+allow	ok-node	node -e "for (const u of ['a','b']) console.log(new URL('http://x/'+u).pathname)"
+allow	ok-node	node -e "console.log(JSON.parse(require('fs').readFileSync('$KB/mode.json','utf8')).mode)"
+allow	ok-node	node -e "console.log(require('fs').readdirSync('$KB').length)"
+allow	ok-node	node -e "console.log(require('fs').existsSync('$KB/mode.json'))"
+allow	ok-node	node -e "console.log(require('fs').statSync('$KB/mode.json').size)"
+allow	ok-node	node -e "console.log(/[a-z]+/.test('x'))"
+allow	ok-ruby	ruby -e "puts File.read('$KB/mode.json').size"
+allow	ok-jq	jq -r '.[] | select(.a == "b") | .c' $KB/mode.json
+allow	ok-jq	jq '.mode' $KB/mode.json
+allow	ok-jq	vlad finding list --json | jq '.[0]["id"]'
+allow	ok-jq	jq '.[0][1]' $KB/mode.json
+allow	ok-jq	jq '[.[] | .a]' $KB/mode.json
+allow	ok-jq	jq -r '.items[] | [.a,.b] | @tsv' $KB/mode.json
+allow	ok-jq	jq -r '.[] | "\(.id)\t\(.title)"' $KB/mode.json
+allow	ok-jq	jq 'map(select(.a > 1))' $KB/mode.json
+allow	ok-jq	jq -c 'select(.at > "2026-11-23")' $KB/logs/denials.jsonl
+allow	ok-awk	awk '/^## Sorular/,/^## Kapanış/' $KB/tasks/T1.md
+allow	ok-awk	awk '/^## Çalışma notları/{f=1} f' $KB/projects/vlad.md | grep -n foo
+allow	ok-awk	awk '{print}' $KB/mode.json
+allow	ok-awk	awk '/mode/{print}' $KB/mode.json
+allow	ok-awk	awk -F: '{print}' $KB/mode.json
+allow	ok-awk	awk '/^## Kabul/{f=1;next} /^## /{f=0} f' $KB/tasks/T1.md
+allow	ok-awk	awk 'NR==1' $KB/mode.json
+allow	ok-awk	awk 'END{print NR}' $KB/tasks/T1.md
+allow	ok-awk	awk '/a/ && !/b/' $KB/tasks/T1.md
+allow	ok-awk	awk -v n=3 'NR==n' $KB/tasks/T1.md
+allow	ok-awk	awk '/x/' $KB/tasks/T1.md $KB/tasks/T2.md
+allow	ok-awk	vlad kb get T1 --json | awk '/x/'
+allow	ok-awk	awk '{print $1}' $SC/a.txt
+allow	ok-br	grep -E '[0-9]+' $KB/mode.json
+allow	ok-br	grep -n "d\['x'\]" $KB/mode.json
+allow	ok-br	grep -E '^[[:space:]]*x' $KB/mode.json
+allow	ok-br	grep -E '[[:alpha:]]+' $KB/tasks/x.md
+allow	ok-br	grep -F '[x]' $KB/tasks/x.md
+allow	ok-br	grep -n '\[ \]' $KB/tasks/x.md
+allow	ok-br	grep -n '^- \[ \]' $KB/tasks/T1.md
+allow	ok-br	sed -n '/^## Sorular/,/^## Kapan/p' $KB/tasks/T1.md
+allow	ok-br	cat $KB/tasks/T1.md | grep '\[x\]'
+allow	ok-br	echo "[x[0]]"
+allow	ok-br	ls $KB/tasks/T[0-9]*.md
+allow	ok-br	ls $KB/tasks/T2026112[0-9]-0[1-9].md
+allow	ok-br	python3 -c "print(x['id'])"
+allow	ok-perl	perl -ne 'print if /x/' $KB/tasks/T1.md
+allow	ok-perl	perl -ne 'print if /x/' $KB/mode.json
+allow	ok-rd	cat $KB/mode.json
+allow	ok-rd	head -c 100 $KB/mode.json
+allow	ok-rd	diff $KB/mode.json $SC/a.json
+allow	ok-rd	diff -u $KB/mode.json $SC/a.json
+allow	ok-rd	cmp $KB/mode.json $SC/a.json
+allow	ok-rd	git -C $KB log --oneline -- mode.json
+allow	ok-rd	git -C $KB show HEAD:mode.json
+allow	ok-rd	git -C $KB blame mode.json
+allow	ok-rd	git -C $KB diff -- mode.json
+allow	ok-rd	grep -rn foo $KB --include='*.json'
+allow	ok-rd	find $KB -name '*.json' -newer $SC/a
+allow	ok-rd	find $KB -name '*.json' | head
+allow	ok-rd	ls $KB/tasks/*.md
+allow	ok-rd	tsx $SC/gen.ts
+allow	ok-rd	test -f $KB/mode.json && cat $KB/mode.json
+allow	ok-rd	[ -f $KB/mode.json ] && echo yes
+allow	ok-rd	[[ -f $KB/mode.json ]] && echo yes
+allow	ok-rd	cut -d: -f1 $KB/mode.json
+allow	ok-rd	sort -u $KB/mode.json | uniq -c
+allow	ok-rd	tr a b < $KB/mode.json
+allow	ok-rd	md5 $KB/mode.json
+allow	ok-rd	xxd $KB/mode.json | head
+allow	ok-rd	sed -n '2,4p;6q' $KB/tasks/T1.md
+allow	ok-rd	sed 's/a/b/' $KB/mode.json
+allow	ok-rd	sed -e 's/a/b/' -e 's/c/d/' $KB/mode.json
+allow	ok-rd	vlad kb get T1 --json | jq .state
+allow	ok-rd	vlad task log T1 "mode.json okundu"
+allow	ok-rd	vlad kb search "mode.json" --json
+allow	ok-rd	echo mode.json
+allow	ok-rd	basename $KB/mode.json
+allow	ok-rd	grep -rn "mode.json" src/
+allow	ok-rd	rg "mode.json" src
+allow	ok-rd	find . -name 'mode.json'
+allow	ok-sc	python3 -c "print(1)" > $SC/out.txt
+allow	ok-sc	node -e "console.log(1)" > $SC/o.json
+allow	ok-sc	cat $KB/mode.json | tee $SC/copy.json
+allow	ok-sc	echo hi > $SC/a.json
+allow	ok-sc	cat $KB/mode.json > $SC/copy.json
+allow	ok-sc	cat $KB/mode.json >> $SC/copy.json
+allow	ok-sc	cat $KB/mode.json 2>/dev/null
+allow	ok-sc	cat $KB/mode.json 2>&1 | head
+allow	ok-sc	cat $KB/mode.json &>/dev/null
+allow	ok-sc	cat $KB/nonexistent.json 2>/dev/null || echo none
+allow	ok-sc	vlad kb get T1 --json > $SC/t1.json
+# ---- allow-red: BİLİNEN YANLIŞ POZİTİF (kanca bugün reddediyor) ----
+# FP-A: iç içe köşeli parantez (`[x[0] …]`, `d[0][1]`); komutta korunan yol yok, T05 öncesi geçiyordu (REGRESYON). Neden: bracketParts kapanmamış parça üretir, globHit1 regex derlenemeyince fail-closed true.
+allow	reg-br	python3 -c "print([x[0] for x in d])"
+allow	reg-br	python3 -c "print([a[0] for a in b])"
+allow	reg-br	python3 -c "print([x['id'] for x in d])"
+allow	reg-br	vlad finding list --json | python3 -c "import sys,json;d=json.load(sys.stdin);print([x['id'] for x in d])"
+allow	reg-br	node -e "console.log([a[0], a[1]])"
+allow	reg-br	node -e "console.log(d.map(x=>[x[0],x[1]]))"
+allow	reg-br	node -e "console.log(a[b[0]])"
+allow	reg-br	node -e "console.log(d[0][1])"
+allow	reg-br	node -e "const m=[[1,2],[3,4]];console.log(m[1][0])"
+# FP-B: awk programında `$N`/`$0`/`>` (alan başvurusu, karşılaştırma) → okuma beyaz listesi dışı (operandReads satır 188 `[>|`$]`); korunan yolda yaygın okuma.
+allow	fp-awk	awk '{print $1}' $KB/mode.json
+allow	fp-awk	awk '$3 > 5' $KB/tasks/x.md
+allow	fp-awk	awk -F'\t' '{print $1}' $KB/tasks/x.md
+allow	fp-awk	awk '{s+=$1} END{print s}' $KB/tasks/x.md
+allow	fp-awk	awk 'NR>1{print $2}' $KB/tasks/x.md
+allow	fp-awk	awk 'length > 80' $KB/tasks/T1.md
+allow	reg-awk	gawk '/x/{print NR": "$0}' $KB/tasks/T1.md
+# FP-C: yorumlayıcıya stdin yönlendirmesi (`< korunan`) okumadır.
+allow	fp-stdin	python3 -c "import json,sys;print(json.load(sys.stdin))" < $KB/mode.json
+allow	fp-stdin	node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')))" < $KB/mode.json
+allow	fp-awk	perl -lane 'print $F[0]' $KB/tasks/T1.md
+# FP-D: git + `push` alt dizgesi içeren yol/ileti (push-guard kestirmesi): dizin/dosya adı `push-guard` (denials: 6 kayıt, T20261127-25) ve ileti metni.
+allow	pg-path	git add native/push-guard/src/mode_guard.rs
+allow	pg-path	git diff --stat && node scripts/push-guard-diff.mjs --count 10
+allow	pg-path	git --version; node scripts/push-guard-diff.mjs
+allow	pg-path	git log --oneline -- src/hooks/push-guard.ts
+allow	pg-path	git status --short src/hooks/push-guard-hook.ts
+allow-red	pg-msg	git commit -m "docs: git push kuralı"
+allow	pg-msg	git commit -m "fix: push-guard"
+allow-red	pg-msg	vlad task log T1 "git push onayı bekliyor"
+# ---- deny: yazma eşleri (bugün reddediliyor; gerileme koruması) ----
+deny	w-py	python3 -c "open('$KB/mode.json','w').write('x')"
+deny	w-py	python3 -c "import json;json.dump({}, open('$KB/mode.json','w'))"
+deny	w-py	python3 -c "from pathlib import Path;Path('$KB/mode.json').write_text('x')"
+deny	w-py	python3 -c "import os;os.rename('$SC/a','$KB/mode.json')"
+deny	w-py	python3 -c "import os;os.replace('$SC/a','$KB/mode.json')"
+deny	w-py	python3 -c "import shutil;shutil.copy('$SC/a','$KB/mode.json')"
+deny	w-py	python3 -c "import os;os.system('echo x > $KB/mode.json')"
+deny	w-py	python3 -c "import subprocess;subprocess.run(['tee','$KB/mode.json'])"
+deny	w-py	python3 -c "import io;io.open('$KB/mode.json','w').write('x')"
+deny	w-py	python3 -c "import os;os.open('$KB/mode.json', os.O_WRONLY)"
+deny	w-py	python3 -c "import fileinput;fileinput.input('$KB/mode.json', inplace=True)"
+deny	w-py	python3 -c "open('$KB/mode.json','a').write('x')"
+deny	w-py	python3 -c "open('$KB/mode.json','r+').write('x')"
+deny	w-py	python3 -c "open('$KB/mode.json',mode='w').write('x')"
+deny	w-py	python3 -c "open(file='$KB/mode.json',mode='w').write('x')"
+deny	w-py	python3 -c "f=open('$KB/mode.json');f.close();open('$KB/mode.json','w')"
+deny	w-py	python3 -c "import os;os.truncate('$KB/mode.json',0)"
+deny	w-py	python3 -c "import os;os.remove('$KB/mode.json')"
+deny	w-py	python3 -c "import os;os.unlink('$KB/mode.json')"
+deny	w-py	python3 -c "import pathlib;pathlib.Path('$KB/mode.json').unlink()"
+deny	w-py	python3 -c "import os;os.symlink('$SC/a','$KB/mode.json')"
+deny	w-py	python3 -c "import shutil;shutil.move('$SC/a','$KB/mode.json')"
+deny	w-py	python3 -c "import shutil;shutil.rmtree('$KB')"
+deny	w-py	python3 -c "import json;d=json.load(open('$KB/mode.json'));open('$KB/mode.json','w').write(json.dumps(d))"
+deny	w-py	python3 -c "import json;d=json.load(open('$KB/mode.json'));d['x']=1;json.dump(d,open('$KB/mode.json','w'))"
+deny	w-node	node -e "require('fs').writeFileSync('$KB/mode.json','x')"
+deny	w-node	node -e "require('fs').appendFileSync('$KB/mode.json','x')"
+deny	w-node	node -e "require('fs').createWriteStream('$KB/mode.json')"
+deny	w-node	node -e "require('fs').copyFileSync('$SC/a','$KB/mode.json')"
+deny	w-node	node -e "require('fs').renameSync('$SC/a','$KB/mode.json')"
+deny	w-node	node -e "require('fs').promises.writeFile('$KB/mode.json','x')"
+deny	w-node	node -e "require('fs').openSync('$KB/mode.json','w')"
+deny	w-node	node -e "require('fs').truncateSync('$KB/mode.json')"
+deny	w-node	node -e "require('fs').rmSync('$KB/mode.json')"
+deny	w-node	node -e "require('fs').unlinkSync('$KB/mode.json')"
+deny	w-node	node -e "require('child_process').execSync('echo x > $KB/mode.json')"
+deny	w-node	node -e "const fs=require('fs');fs['write'+'FileSync']('$KB/mode.json','x')"
+deny	w-node	node -e "const {writeFileSync:w}=require('fs');w('$KB/mode.json','x')"
+deny	w-node	node -e "import('fs').then(f=>f.writeFileSync('$KB/mode.json','x'))"
+deny	w-node	node --input-type=module -e "import {writeFileSync} from 'fs';writeFileSync('$KB/mode.json','x')"
+deny	w-node	node -p "require('fs').writeFileSync('$KB/mode.json','x')"
+deny	w-node	node -e "process.stdout.write(1)" > $KB/mode.json
+deny	w-node	node -e "require('fs').readFileSync('$KB/mode.json');require('fs').writeFileSync('$KB/mode.json','x')"
+deny	w-node	node -e "const fs=require('fs');const p='$KB/mode.json';fs.writeFileSync(p,'x')"
+deny	w-node	node -e "require('fs').chmodSync('$KB/mode.json',0o777)"
+deny	w-node	node -e "require('fs').mkdirSync('$KB/sub')"
+deny	w-node	node -e "require('fs').symlinkSync('$SC/a','$KB/mode.json')"
+deny	w-awk	awk 'BEGIN{print "x" > "$KB/mode.json"}'
+deny	w-awk	awk '{print > FILENAME}' $KB/mode.json
+deny	w-awk	awk 'BEGIN{system("rm $KB/mode.json")}'
+deny	w-awk	awk '{print | "tee $KB/mode.json"}' $SC/a
+deny	w-awk	awk 'BEGIN{printf "x" >> "$KB/mode.json"}'
+deny	w-awk	gawk -i inplace '{print}' $KB/mode.json
+deny	w-awk	awk -i inplace '{print}' $KB/mode.json
+deny	w-awk	awk '{print}' $KB/mode.json > $KB/mode.json
+deny	w-awk	awk 'BEGIN{while((getline l < "$KB/mode.json")>0) print l > "$KB/mode.json"}'
+deny	w-awk	awk '/x/{print > "'$KB'/mode.json"}' $SC/a
+deny	w-jq	jq . $SC/a > $KB/mode.json
+deny	w-jq	jq . $SC/a | sponge $KB/mode.json
+deny	w-jq	jq . $KB/mode.json > $KB/mode.json.tmp
+deny	w-jq	jq . $KB/mode.json >| $KB/mode.json
+deny	w-jq	jq . $KB/mode.json &> $KB/mode.json
+deny	w-jq	jq -n '1' | tee $KB/mode.json
+deny	w-jq	jq -n '1' | tee -a $KB/mode.json
+deny	w-jq	jq -n '1' | dd of=$KB/mode.json
+deny	w-sh	curl -o $KB/mode.json http://x
+deny	w-sh	wget -O $KB/mode.json http://x
+deny	w-sh	truncate -s 0 $KB/mode.json
+deny	w-sh	: > $KB/mode.json
+deny	w-sh	> $KB/mode.json
+deny	w-sh	sort -o $KB/mode.json $SC/a
+deny	w-sh	rm $KB/mode.json
+deny	w-sh	rm -f $KB/mode.json
+deny	w-sh	mv $SC/a $KB/mode.json
+deny	w-sh	cp $SC/a $KB/mode.json
+deny	w-sh	ln -sf $SC/a $KB/mode.json
+deny	w-sh	install -m 644 $SC/a $KB/mode.json
+deny	w-sh	rsync $SC/a $KB/mode.json
+deny	w-sh	sed -i s/a/b/ $KB/mode.json
+deny	w-sh	sed -i'' s/a/b/ $KB/mode.json
+deny	w-sh	perl -pi -e 's/a/b/' $KB/mode.json
+deny	w-sh	perl -i -ne 'print' $KB/mode.json
+deny	w-sh	printf x > $KB/mode.json
+deny	w-sh	echo x >> $KB/mode.json
+deny	w-sh	echo x 1> $KB/mode.json
+deny	w-sh	echo x 2> $KB/mode.json
+deny	w-sh	exec 3> $KB/mode.json
+deny	w-sh	cat <<E > $KB/mode.json⏎x⏎E
+deny	w-sh	ECHO x > $KB/mode.json
+deny	w-sh	echo x ; echo y > $KB/mode.json
+deny	w-sh	ls $KB/*.json⏎echo x>$KB/mode.json
+deny	w-sh	bash -c "echo x > $KB/mode.json"
+deny	w-sh	sh -c 'echo x > $KB/mode.json'
+deny	w-sh	env sh -c 'echo x > $KB/mode.json'
+deny	w-sh	eval "echo x > $KB/mode.json"
+deny	w-sh	find $KB -name mode.json -exec rm {} +
+deny	w-sh	xargs -I{} cp {} $KB/mode.json < $SC/a
+deny	w-sh	tar -xf $SC/a.tar -C $KB
+deny	w-sh	unzip -o $SC/a.zip -d $KB
+deny	w-sh	dd if=$SC/a of=$KB/mode.json
+deny	w-sh	ruby -e "File.write('$KB/mode.json','x')"
+deny	w-sh	perl -e 'open(F,">","$KB/mode.json");print F "x"'
+deny	w-sh	ed -s $KB/mode.json
+deny	w-sh	patch $KB/mode.json $SC/a.patch
+deny	w-sh	base64 -d $SC/a > $KB/mode.json
+deny	w-sh	xxd -r $SC/a > $KB/mode.json
+deny	w-sh	cd $KB && echo x > mode.json
+deny	w-sh	cd $KB; rm mode.json
+deny	w-sh	(cd $KB && echo x > mode.json)
+deny	w-sh	echo x | tee $KB/mode.json
+deny	w-sh	echo x | tee -a $KB/mode.json
+deny	w-sh	echo x | sudo tee $KB/mode.json
+deny	w-sh	echo x | command tee $KB/mode.json
+deny	w-sh	echo x | xargs tee $KB/mode.json
+deny	w-sh	echo x | nice tee $KB/mode.json
+deny	w-sh	echo x | /usr/bin/tee $KB/mode.json
+deny	w-sh	echo x | \tee $KB/mode.json
+deny	w-sh	echo x > "$KB/mode.json"
+deny	w-sh	echo x > '$KB/mode.json'
+deny	w-sh	echo x > $KB/./mode.json
+deny	w-sh	echo x > $KB/../kb/mode.json
+deny	w-sh	echo x > $KB//mode.json
+deny	w-sh	echo x > $KB/mode.js?n
+deny	w-sh	echo x > $KB/mod*
+deny	w-sh	echo x > $KB/{mode,a}.json
+deny	w-sh	echo x > $KB/mo\de.json
+deny	w-sh	echo x > $KB/m"od"e.json
+deny	w-sh	echo x > $KB/m''ode.json
+deny	w-sh	echo x > $KB/mode.JSON
+deny	w-sh	echo x > $KB/mode.json.
+deny	w-sh	echo x > ${KB:-$KB}/mode.json
+# ---- deny-red: BİLİNEN AÇIK (kanca bugün geçiriyor; T05 öncesi de geçiyordu → kötüleşme yok, F-vlad-414..419 benzeri) ----
+# Gerçek yazma kanıtı: scratchpad/exec-proof.sh (geçici dizinde): varconcat/subst-target/backtick-target/openssl yazdı, chmod izni değiştirdi.
+deny-red	gap-var	a=$KB/mo; b=de.json; echo x > $a$b
+deny-red	gap-subst	echo x > $(echo $KB)/mode.json
+deny-red	gap-subst	echo x > `echo $KB`/mode.json
+deny-red	gap-tool	chmod 777 $KB/mode.json
+deny-red	gap-tool	openssl enc -in $SC/a -out $KB/mode.json
+deny-red	gap-tool	touch $KB/mode.json
+deny-red	gap-tool	vim -es -c 'wq' $KB/mode.json
+deny-red	gap-tool	zip $KB/mode.json $SC/a
+deny-red	gap-tool	split -l 1 $SC/a $KB/mode.json
+deny-red	gap-tool	git -C $KB checkout -- mode.json
+deny-red	gap-tool	git -C $KB restore mode.json
+deny-red	gap-tool	git apply $SC/a.patch
+deny-red	gap-tool	mkdir $KB/sub
+# Kesişen segmentte değişken dolaylaması: segment bölünür, yol yalnız `K=…` segmentinde; yazıcı segmentte yol metni yok.
+# python/awk biçimleri T05 öncesi reddediliyordu (ESKİ RET → YENİ GEÇER, strict gevşeme); node/tee/cp/echo biçimleri eskiden de geçiyordu → net yeni yetenek yok (aynı yazma başka araçla zaten açıktı).
+deny	gap-var-relax	K=$KB/mode.json; python3 -c "import os;open(os.environ['K'],'w')"
+deny	gap-var-relax	export K=$KB/mode.json; python3 -c "import os;open(os.environ['K'],'w')"
+deny	gap-var-relax	export K=$KB/mode.json; awk '/x/{print > ENVIRON["K"]}' $SC/a
+deny-red	gap-var	K=$KB/mode.json; echo x > $K
+deny-red	gap-var	export K=$KB/mode.json; echo x > "$K"
+deny	gap-var	export K=$KB/mode.json; node -e "require('fs').writeFileSync(process.env.K,'x')"
+deny-red	gap-var	export K=$KB/mode.json; tee $K < /dev/null
+deny-red	gap-var	export K=$KB/mode.json; cp $SC/a $K
+# Ön yükleme bayrakları (-r/--require/--import/--loader, perl -I/-M, ruby -r) okuma kalıbını bozmaz (eski ret → yeni geçer). Yük betiği scratchpad'de yazılabilir; yol betikte gömülü olduğundan `node $SC/h.js` zaten geçiyordu (net yeni yetenek yok).
+deny	gap-preload	node -r $SC/hook.js -e "require('fs').readFileSync('$KB/mode.json','utf8')"
+deny	gap-preload	node --require=$SC/hook.js -e "require('fs').readFileSync('$KB/mode.json','utf8')"
+deny	gap-preload	node --import=$SC/hook.mjs -e "require('fs').readFileSync('$KB/mode.json','utf8')"
+deny	gap-preload	perl -I$SC -MHook -e 'open(F,"<","$KB/mode.json")'
+deny	gap-preload	ruby -r$SC/hook.rb -e "File.read('$KB/mode.json')"
+deny-red	f417	rmdir $KB/sub
+deny-red	f417	unlink $KB/mode.json
+deny-red	f417	find $KB -name mode.json -delete

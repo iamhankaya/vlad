@@ -129,7 +129,14 @@ const paths = [
 ];
 const benign = ["ls -la", "npm test", "cat README.md", "grep -r mode.json src", "git diff -- src/mode/mode.json", "echo hi > /tmp/out.txt", "sed -n 1,40p ~/.claude/settings.json 2>&1",
   "rm *.json", "rm -rf build/*", "cat x 2>/dev/null", "jq . a.json", "python3 x.py", "git checkout -b x", "sed -i '' s/a/b/ f", "ls ~/dev/*", "grep -r '.*' src", "echo [", "node -e 'x[0]'"];
-const writers = ["echo x >", "echo x >>", "echo x >|", "rm -rf", "cp -t", "cd", "cd $P && echo x > settings.json #", "install -t", "tee", "cp x", "mv a", "rm", "sed -i s/a/b/", "truncate -s0", "ln -s x", "python3 -c \"open('$P','w')\" #", "cat", "grep x", "ls", "jq . a | sponge", "git checkout --"];
+// F-vlad-350: yorumlayıcı okuma/yazma eşleri ($P yol: salt okuma anması ↔ yazma göstergeli eş)
+const writers350 = ["python3 -c \"print(d['x'])\" #", "node -e \"fs.writeFileSync('$P','x')\" #", "awk '{print}' #", "perl -pi -e 's/a/b/' #", "jq .a #", "python3 -I -c \"open('$P','w')\" #", "ruby -e \"File.read('$P')\" #", "rsync -a $P /tmp/x/ #", "rsync -a /tmp/x/ #", "cp -t", "node -e \"x=[k)\" #", "python3 -c \"print(sys.argv[1])\" #",
+  // tur 2 (ters kural): okuma beyaz listesi, -i demetleri, isim varyantları, kopyalama hedef/kaynak, astral (UTF-16 ≠ kod noktası) vakaları
+  "python3 -c \"import json;print(json.load(open('$P')))\" #", "node -e \"fs.readFileSync('$P','utf8')\" #", "ruby -e \"File.read('$P')\" #", "perl -e \"open(F,'<','$P')\" #",
+  "awk '{print}'", "awk '{print > \"x\"}'", "perl -0pi -e 's/a/b/'", "perl -Mstrict -e 1", "perl -Ilib -e 1", "perl -ne 'print'", "/usr/bin/python3 x.py", "python3.12 -m json.tool", "gawk -i inplace '{print}'",
+  "node -e \"stdout=require('fs'); stdout.writeFileSync('$P','x')\" #", "python3 -c \"print('😀'); x=['😀'+k]\" #", "python3 -c \"x=['😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀'+k]\" #",
+  "cp -r $P /tmp/bk/", "cp -r /tmp/a --target-directory", "cp -R fake/.claude ~/", "rsync -a --remove-source-files", "ln -s", "install -m 644 /tmp/a", "scp host:x", "python3 - <<EOF\nopen('$P','w')\nEOF\n#", "cp --target= /tmp/a", "cp -rt /tmp/a"];
+const writers = [...writers350, "echo x >","echo x >>", "echo x >|", "rm -rf", "cp -t", "cd", "cd $P && echo x > settings.json #", "install -t", "tee", "cp x", "mv a", "rm", "sed -i s/a/b/", "truncate -s0", "ln -s x", "python3 -c \"open('$P','w')\" #", "cat", "grep x", "ls", "jq . a | sponge", "git checkout --"];
 
 function bashCommand() {
   const r = rnd();

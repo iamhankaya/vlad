@@ -8,7 +8,7 @@ use crate::sys;
 use crate::text::{fold, js_re};
 use regex::Regex;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 type R<T> = Result<T, String>;
@@ -270,6 +270,27 @@ impl<'a> Guard<'a> {
         Ok(None)
     }
 
+    /// mode-guard.ts `protectedVars`: segmentlerde `K=…`/`export K=…`/`env K=…`/`declare -x K=…` ile korunan yola atanan değişken adları.
+    fn protected_vars(&self, segs: &[(String, String, String, String)]) -> R<Vec<String>> {
+        static ASSIGN: OnceLock<Regex> = OnceLock::new();
+        static ONE: OnceLock<Regex> = OnceLock::new();
+        let mut names: Vec<String> = Vec::new();
+        for s in segs {
+            let Some(m) = re(&ASSIGN, r"^(?:(?i-u:export|env|declare|typeset|readonly|local)⟨s⟩+(?:-[A-Za-z0-9_]+⟨s⟩+)*)?((?:[A-Za-z_][A-Za-z0-9_]*=⟨S⟩*⟨s⟩*)+)").captures(&s.0) else { continue };
+            for a in re(&ONE, r"([A-Za-z_][A-Za-z0-9_]*)=(⟨S⟩*)").captures_iter(m.get(1).unwrap().as_str()) {
+                let v = a.get(2).unwrap().as_str();
+                if v.is_empty() {
+                    continue;
+                }
+                let prot = self.protected_path(v, true)?.is_some() || matches!(self.kb, Some(kb) if norm(&expand(v)?).starts_with(&format!("{}/", norm(kb))));
+                if prot && !names.contains(&a[1].to_string()) {
+                    names.push(a[1].to_string());
+                }
+            }
+        }
+        Ok(names)
+    }
+
     fn check_bash(&self, cmd: &str, depth: u32) -> R<Option<String>> {
         let saved = self.vcwd.borrow().clone(); // `cd` ile değişen sanal cwd bu çağrıyla sınırlı (TS: yerel ctx)
         let r = self.check_bash_body(cmd, depth);
@@ -291,6 +312,10 @@ impl<'a> Guard<'a> {
         static WRITE_TOOL: OnceLock<Regex> = OnceLock::new();
         static REDIR: OnceLock<Regex> = OnceLock::new();
         static WS_SPLIT: OnceLock<Regex> = OnceLock::new();
+        static INTERP: OnceLock<Regex> = OnceLock::new();
+        static HEREDOC: OnceLock<Regex> = OnceLock::new();
+        static READ_CMDS: OnceLock<Regex> = OnceLock::new();
+        static STD_WRITE: OnceLock<Regex> = OnceLock::new();
         let shell_c = re(
             &SHELL_C,
             r#"(?:^|[⟨WS⟩;&|(])(?i-u:ba|z|da)?(?:(?i-u:s)|ſ)(?i-u:h)⟨s⟩+(?:-⟨S⟩+⟨s⟩+)*-[A-Za-z0-9_]*(?i-u:c)⟨s⟩+(?:"((?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*)"|'([^']*)')|⟨b⟩(?i-u:eval)⟨s⟩+(?:"((?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*)"|'([^']*)')"#,
@@ -311,14 +336,24 @@ impl<'a> Guard<'a> {
         if self.secret_hit(cmd)? {
             return Ok(Some(format!("{} (anahtar: gizli mod anahtarına dokunulamaz)", WHY)));
         }
+        // F-vlad-350 (mode-guard.ts `foldedCmd`): yorumlayıcı yazma göstergeleri komutun tamamında, APFS katlı + ASCII küçük harf (TS `/i`); `std(out|err).write` göstergeden önce silinir
+        let lowered = fold(cmd).to_ascii_lowercase();
+        let interp_cmd = re(&STD_WRITE, r"(?:process|sys)\.std(?:out|err)\.write(⟨s⟩*\()").replace_all(&lowered, "$1").into_owned(); // TS: `(?=\s*\()` ileri bakış; `(` korunur
         let raw_toks: Vec<&str> = re(&RAW_SPLIT, r"[⟨WS⟩;&|()]+").split(cmd).filter(|s| !s.is_empty()).collect();
         let mode_cmd = re(
             &MODE_CMD,
             r"^(?:[A-Za-z0-9_.-]+=⟨S⟩*⟨s⟩+|(?i-u:env|command|exec|nohup|time|sudo|npx|tsx|node)⟨b⟩(?:⟨s⟩+-⟨S⟩+(?:⟨s⟩+[A-Za-z_]+)?)*⟨s⟩+)*(?:⟨S⟩*[/\\])?(?i-u:vlad|cli)(?:\.(?i-u:cmd|exe|js|mjs|ts|ps1))?(?:⟨s⟩+-⟨S⟩+)*⟨s⟩+(?i-u:mode)⟨b⟩⟨s⟩*(⟨S⟩*)",
         );
+        // heredoc gövdesi ayrı segment: yorumlayıcı komutunun tüm segmentleri yazıcı sayılır, okuma beyaz listesi yok (TS `heredocInterp`)
+        let heredoc_interp = re(&HEREDOC, r#"<<-?⟨s⟩*["'\\]?[A-Za-z0-9_]"#).is_match(cmd) && re(&INTERP, INTERP_SRC).is_match(&fold(cmd));
         // olası cwd'ler (TS ctxs): kesin kapsamlı cd değiştirir; alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
         let mut cands: Vec<Option<String>> = vec![self.vcwd.borrow().clone()];
-        for (seg, pre, post) in segments_ex(cmd) {
+        let all_segs = segments_ex(cmd);
+        let prot_vars = self.protected_vars(&all_segs)?;
+        for (seg, raw, pre, post) in all_segs {
+            if seg == DEEP {
+                return Ok(Some(format!("{} (komut ikamesi çok derin iç içe)", WHY)));
+            }
             // K1: komut adı PATH'te APFS ile çözülür (katlama yalnız eşleşmede; yollar ham kalır)
             if let Some(mm) = mode_cmd.captures(&fold(&seg)) {
                 if mm[1].to_lowercase() != "status" {
@@ -326,13 +361,32 @@ impl<'a> Guard<'a> {
                 }
             }
             let clean = re(&CLEAN, r"[0-9]*>&[0-9]+|&?[0-9]*>>?⟨s⟩*/dev/null").replace_all(&seg, " ").into_owned();
-            let toks: Vec<&str> = re(&SEP_TOKEN, r#"[⟨WS⟩;&|<>(),='"]+"#).split(&clean).filter(|s| !s.is_empty()).collect();
-            let tools = re(
+            let folded_clean = fold(&clean); // K1: ſed, baſh, inſtall, aw\u{212A}
+            // F-vlad-350 (ters kural, mode-guard.ts): yorumlayıcı komutunda korunan yol yalnız dar okuma kalıplarında geçer; geri kalan her anma eskisi gibi reddedilir
+            let write_tool = re(
                 &WRITE_TOOL,
-                r"(?:^|⟨s⟩)(?i-u:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|perl|python3?|node|ruby|sh|bash|zsh|pwsh|powershell|jq|sponge|patch|awk|ed|curl|wget|rsync|set-content|out-file|remove-item|ni|sc)(?:⟨s⟩|$)|⟨b⟩(?i-u:sed)⟨b⟩[^|;&]*⟨s⟩(?:-[A-Za-z]*(?i-u:i)|--(?i-u:in-place))|⟨b⟩(?i-u:git)⟨s⟩+(?i-u:apply|checkout|restore)⟨b⟩",
+                r"(?:^|⟨s⟩)(?:⟨S⟩*/)?(?i-u:tee|cp|mv|rm|truncate|dd|ln|install|tar|unzip|sh|bash|zsh|pwsh|powershell|sponge|patch|ed|curl|wget|rsync|scp|set-content|out-file|remove-item|ni|sc)(?:⟨s⟩|$)|⟨b⟩(?i-u:sed)⟨b⟩[^|;&]*⟨s⟩(?:-[A-Za-z]*(?i-u:i)|--(?i-u:in-place))|⟨b⟩(?i-u:sort)⟨b⟩[^|;&]*⟨s⟩(?:-[A-Za-z]*(?i-u:o)|--(?i-u:output))|⟨b⟩(?i-u:git)⟨s⟩+(?i-u:apply|checkout|restore)⟨b⟩",
             )
-            .is_match(&fold(&clean)); // K1: ſed, baſh, inſtall, aw\u{212A}
-            let redirect_targets: Vec<&str> = re(&REDIR, r"(?:>[>|]?)⟨s⟩*([^⟨WS⟩;&|<>()]+)").captures_iter(&clean).map(|c| c.get(1).unwrap().as_str()).collect();
+            .is_match(&folded_clean);
+            let interp = re(&INTERP, INTERP_SRC).is_match(&folded_clean)
+                && !re(&READ_CMDS, r"^(?:⟨S⟩*/)?(?i-u:grep|egrep|fgrep|cat|head|tail|wc|ls|less|more|stat)(?:⟨s⟩|$)").is_match(&folded_clean);
+            let tools = write_tool || interp || heredoc_interp; // K1: ſed, baſh, inſtall, awK
+            // T20261130-01 (TS ile aynı): korunan yol başka segmentte bir değişkene atanmış ve yorumlayıcı onu ortamdan (`os.environ`, `ENVIRON`, `process.env`, `$ENV`) ya da `$VAR` ile okuyor
+            if (interp || heredoc_interp) && !prot_vars.is_empty() {
+                static ENV_ACCESS: OnceLock<Regex> = OnceLock::new();
+                let env_hit = re(&ENV_ACCESS, r"environ|⟨b⟩env⟨b⟩|getenv").is_match(&folded_clean.to_ascii_lowercase());
+                if env_hit || prot_vars.iter().any(|n| mentions_var(&seg, n)) {
+                    return Ok(Some(format!("{} (değişken dolaylaması: korunan yol bir değişkene atanıp yorumlayıcıda okunuyor)", WHY)));
+                }
+            }
+            let prog_frag_on = interp && !write_tool && !heredoc_interp;
+            let rs = if prog_frag_on { interp_read_scan(&clean, &raw, &folded_clean, &interp_cmd) } else { None };
+            let scan: &str = rs.as_ref().map(|r| r.0.as_str()).unwrap_or(&clean);
+            let drop_has = |t: &str| rs.as_ref().is_some_and(|r| r.1.contains(t));
+            // yorumlayıcı programında kapanmamış `[` (`d['x']` → `d[`) dosya adı değil program parçasıdır (TS `progFrag`)
+            // `[` içeren belirteç (`%w[P`, `qw[P]`, `d[`): önek program parçası, `[` sonrası ayrı aday (TS `bracketParts`, B2)
+            let toks: Vec<&str> = re(&SEP_TOKEN, r#"[⟨WS⟩;&|<>(),='"`]+"#).split(scan).filter(|t| !t.is_empty() && !drop_has(t)).flat_map(|t| if prog_frag_on { bracket_parts(t) } else { vec![t] }).collect();
+            let redirect_targets: Vec<&str> = re(&REDIR, r"(?:>[>|&]?)⟨s⟩*([^⟨WS⟩;&|<>()]+)").captures_iter(&clean).map(|c| c.get(1).unwrap().as_str()).collect();
             let ws_toks: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(&clean).collect();
             for t in ws_toks.iter().chain(raw_toks.iter()) {
                 if self.glob_reaches_secret(t)? {
@@ -340,11 +394,16 @@ impl<'a> Guard<'a> {
                 }
             }
             // F-vlad-408/409: SEP_TOKEN virgülde böler; `{a,b}` süslü sözcükler boşlukla bölünmüş haliyle de denetlenir
-            let braced: Vec<&str> = if tools { toks.iter().copied().chain(ws_toks.iter().copied().filter(|x| !x.is_empty() && x.contains('{'))).collect() } else { Vec::new() };
+            let scan_ws: Vec<&str> = re(&WS_SPLIT, r"⟨s⟩+").split(scan).collect();
+            let braced: Vec<&str> = if tools { toks.iter().copied().chain(scan_ws.iter().copied().filter(|x| !x.is_empty() && x.contains('{') && !drop_has(x))).chain(redirect_targets.iter().copied()).collect() } else { Vec::new() };
             let list: &Vec<&str> = if tools { &braced } else { &redirect_targets };
             let folded = fold(&clean);
-            let destroy = re(&DESTROY, r"(?:^|⟨s⟩)(?i-u:rm|mv|rmdir|unlink|shred|trash(?:-put)?)(?:⟨s⟩|$)").is_match(&folded);
-            let copyish = re(&COPYISH, r"(?:^|⟨s⟩)(?i-u:cp|install|rsync|ln|scp|tar|unzip)(?:⟨s⟩|$)").is_match(&folded);
+            let destroy = re(&DESTROY, r"(?:^|⟨s⟩)(?:⟨S⟩*/)?(?i-u:rm|mv|rmdir|unlink|shred|trash(?:-put)?)(?:⟨s⟩|$)").is_match(&folded);
+            let copyish = re(&COPYISH, r"(?:^|⟨s⟩)(?:⟨S⟩*/)?(?i-u:cp|install|rsync|ln|scp|tar|unzip)(?:⟨s⟩|$)").is_match(&folded);
+            // kopyalamada yalnız hedef işlenenler dizin-yazma sayılır (kaynak dizin okumadır); hedeften emin olunamazsa (None) tüm argümanlar denetlenir
+            let copy_names: Vec<String> = if copyish && !destroy { copy_cmd_names(&folded_clean) } else { Vec::new() };
+            let cinfo: Option<(Vec<String>, Vec<(String, String)>)> = if copy_names.len() == 1 { copy_info(&raw, &copy_names[0]) } else { None };
+            let dests: Option<&Vec<String>> = cinfo.as_ref().map(|c| &c.0);
             for t in list {
                 let mut hit = None;
                 for cand in &cands { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
@@ -356,8 +415,11 @@ impl<'a> Guard<'a> {
                             _ => None,
                         },
                     };
-                    if hit.is_none() && tools && (destroy || copyish) {
-                        hit = self.dir_protected(t, destroy)?; // F-vlad-413: korunan kökün kendisi/atası
+                    if hit.is_none() && tools && (destroy || copyish) && dests.is_none_or(|d| d.iter().any(|w| w == t || w.contains(t))) {
+                        hit = self.dir_protected(t, destroy, true)?; // F-vlad-413: korunan kökün kendisi/atası
+                    }
+                    if hit.is_none() && interp && rs.is_none() {
+                        hit = self.dir_protected(t, false, true)?; // yazıcı yorumlayıcıda korunan dizinin kendisi (`shutil.rmtree('~/.claude')`)
                     }
                     if hit.is_some() {
                         break;
@@ -371,6 +433,30 @@ impl<'a> Guard<'a> {
                     let nb = basename(&t.replace('\\', "/"));
                     if ["settings.json", "settings.local.json", "vlad.config.json", "vlad.config.local.json"].iter().any(|s| glob_hits(&nb, s)) {
                         return Ok(Some(format!("{} (cd çözülemedi: göreli {})", WHY, t)));
+                    }
+                }
+            }
+            if let (true, Some(ci)) = (tools, cinfo.as_ref()) {
+                // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı yok)
+                for (cand, src) in &ci.1 {
+                    for c in &cands {
+                        *self.vcwd.borrow_mut() = c.clone();
+                        // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
+                        let content = src == CONTENT_SRC;
+                        let any_claude = !content && self.dir_protected(src, false, false)?.is_none();
+                        let mut hit = self.dir_protected(cand, content, any_claude)?;
+                        if hit.is_none() && !content && !any_claude && fold(&basename(cand)).to_lowercase() == ".claude" {
+                            // gerçek `.claude` çalışma dizinine/atasına kopyalanırsa orada `.claude/settings.json` oluşur (N2)
+                            let cwd = self.cwd();
+                            let d = resolve(&[&cwd, &expand(&dirname(cand))?])?.trim_end_matches('/').to_string();
+                            let cw = resolve(&[&cwd])?.trim_end_matches('/').to_string();
+                            if cw == d || cw.starts_with(&format!("{}/", d)) {
+                                hit = Some("settings");
+                            }
+                        }
+                        if let Some(h) = hit {
+                            return Ok(Some(format!("{} ({}: {})", WHY, h, cand)));
+                        }
                     }
                 }
             }
@@ -495,7 +581,7 @@ impl<'a> Guard<'a> {
     }
 
     /// mode-guard.ts `dirProtected` (F-vlad-413): silme/taşıma (`destroy`) hedefi korunan dizinlerin eşi ya da atası mı; kopyalama hedefi tam eşi mı.
-    fn dir_protected(&self, t: &str, destroy: bool) -> R<Option<&'static str>> {
+    fn dir_protected(&self, t: &str, destroy: bool, any_claude: bool) -> R<Option<&'static str>> {
         let Some(forms) = self.path_forms(&expand(t)?)? else { return Ok(None) };
         let home = segs_of(&sys::homedir()?);
         let mut dirs: Vec<(Vec<String>, &'static str)> = Vec::new();
@@ -520,7 +606,7 @@ impl<'a> Guard<'a> {
         let eq = |gs: &[String], target: &[String]| -> bool { gs.len() == target.len() && target.iter().enumerate().all(|(i, s)| seg_matches(&gs[i], s)) };
         let anc = |gs: &[String], target: &[String]| -> bool { gs.len() <= target.len() && gs.iter().enumerate().all(|(i, g)| seg_matches(g, &target[i])) };
         for gs in &forms {
-            if !gs.is_empty() && seg_matches(&gs[gs.len() - 1], ".claude") {
+            if any_claude && !gs.is_empty() && seg_matches(&gs[gs.len() - 1], ".claude") {
                 return Ok(Some("settings")); // herhangi bir dizindeki `.claude` (settings kuralıyla aynı kapsam)
             }
             for (d, kind) in &dirs {
@@ -618,6 +704,535 @@ pub fn check_worker_mode(tool: &str, input: &ToolInput, kb: Option<&str>, vlad_h
     Guard::new(kb, vlad_home, cwd).check(tool, input)
 }
 
+/// mode-guard.ts `INTERP`: yorumlayıcı adı (komut sözcüğünün taban adı, sürüm soneki, ek yorumlayıcılar); grup 1 = ad. TS ileri bakışı `(?=\s|$)` burada tüketilir (yalnız `is_match`/ilk eşleşme kullanılır).
+const INTERP_SRC: &str = r"(?:^|⟨s⟩)(?:⟨S⟩*/)?((?i-u:perl)[0-9]*|(?i-u:python)[0-9.]*|(?i-u:pypy)[0-9.]*|(?i-u:node)(?:(?i-u:js))?|(?i-u:ruby)|[gmnGMN]?(?i-u:awk)|(?i-u:bun|deno|php|tsx)|(?i-u:lua)(?:(?i-u:jit))?)(?:⟨s⟩|$)";
+
+fn interp_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    re(&R, INTERP_SRC)
+}
+
+/// `$NAME` / `${NAME` anması (TS `\$\{?NAME(?![\w])`).
+fn mentions_var(seg: &str, n: &str) -> bool {
+    for pre in [format!("${n}"), format!("${{{n}")] {
+        let mut from = 0usize;
+        while let Some(p) = seg[from..].find(&pre) {
+            let e = from + p + pre.len();
+            if !seg[e..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return true;
+            }
+            from += p + 1;
+        }
+    }
+    false
+}
+
+/// mode-guard.ts `interpName`: ilk eşleşen yorumlayıcı adı (küçük harf).
+fn interp_name(folded_clean: &str) -> String {
+    interp_re().captures(folded_clean).and_then(|c| c.get(1)).map(|m| m.as_str().to_lowercase()).unwrap_or_default()
+}
+
+/// mode-guard.ts `preloads`: ön yükleme bayrakları — node `-r`/`--require`/`--import`/`--loader`/`--experimental-loader`, perl `-M`/`-I` (paketli dahil), ruby `-r`/`-I`.
+fn preloads(ws: &[(String, bool)], name: &str) -> bool {
+    static PERL: OnceLock<Regex> = OnceLock::new();
+    let flags = ws.iter().map(|x| x.0.as_str()).filter(|w| w.starts_with('-'));
+    if name.starts_with("node") {
+        flags.into_iter().any(|f| f == "-r" || ["--require", "--import", "--loader", "--experimental-loader"].iter().any(|l| f == *l || f.starts_with(&format!("{l}="))))
+    } else if name.starts_with("perl") {
+        flags.into_iter().any(|f| re(&PERL, r"^-[A-Za-z0-9]*[IM]").is_match(f))
+    } else if name == "ruby" {
+        flags.into_iter().any(|f| f.starts_with("-r") || f.starts_with("-I"))
+    } else {
+        false
+    }
+}
+
+/// mode-guard.ts `interpKind`: awk | perl | ruby | other.
+fn interp_kind(folded_clean: &str) -> &'static str {
+    let n = interp_re().captures(folded_clean).and_then(|c| c.get(1)).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
+    if n.ends_with("awk") {
+        "awk"
+    } else if n.starts_with("perl") {
+        "perl"
+    } else if n == "ruby" {
+        "ruby"
+    } else {
+        "other"
+    }
+}
+
+/// mode-guard.ts `shWords`: segmenti kabuk gibi sözcüklere böler; tırnaklar kalkar (`.1`: sözcükte tırnak vardı); tırnaksız `<`/`>` yönlendirmeleri ve hedef sözcükleri atılır.
+fn sh_words(raw: &str) -> Vec<(String, bool)> {
+    sh_words_ins(raw, None)
+}
+
+/// `ins`: tırnaksız düz `< dosya` (stdin) yönlendirmesi hedefleri (`<<`, `<<<`, `<>`, `<&`, `<(` değil) buraya eklenir (TS `shWords(raw, ins)`).
+fn sh_words_ins(raw: &str, mut ins: Option<&mut Vec<String>>) -> Vec<(String, bool)> {
+    static CONT: OnceLock<Regex> = OnceLock::new();
+    struct St {
+        out: Vec<(String, bool)>,
+        cur: String,
+        has: bool,
+        q: bool,
+        skip: bool,
+        in_rd: bool,
+        ins: Vec<String>,
+    }
+    impl St {
+        fn flush(&mut self) {
+            if self.has {
+                if self.skip {
+                    if self.in_rd {
+                        self.ins.push(self.cur.clone());
+                    }
+                    self.skip = false;
+                    self.in_rd = false;
+                } else {
+                    self.out.push((self.cur.clone(), self.q));
+                }
+            }
+            self.cur.clear();
+            self.has = false;
+            self.q = false;
+        }
+    }
+    let c = re(&CONT, r"\\\r?\n").replace_all(raw, "").into_owned();
+    let ch: Vec<char> = c.chars().collect();
+    let mut st = St { out: Vec::new(), cur: String::new(), has: false, q: false, skip: false, in_rd: false, ins: Vec::new() };
+    let mut quote: Option<char> = None;
+    let mut i = 0usize;
+    while i < ch.len() {
+        let x = ch[i];
+        if let Some(qc) = quote {
+            if qc == '"' && x == '\\' && matches!(ch.get(i + 1), Some('"' | '\\' | '$' | '`')) {
+                st.cur.push(ch[i + 1]); // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
+                i += 2;
+                continue;
+            }
+            if x == qc {
+                quote = None;
+            } else {
+                st.cur.push(x);
+            }
+            i += 1;
+            continue;
+        }
+        if x == '"' || x == '\'' {
+            quote = Some(x);
+            st.has = true;
+            st.q = true;
+            i += 1;
+            continue;
+        }
+        if x == '\\' {
+            i += 1;
+            if let Some(n) = ch.get(i) {
+                st.cur.push(*n);
+            }
+            st.has = true;
+            i += 1;
+            continue;
+        }
+        if crate::text::is_js_ws(x) {
+            st.flush();
+            i += 1;
+            continue;
+        }
+        if x == '<' || x == '>' {
+            if st.has && !st.q && !st.cur.is_empty() && st.cur.chars().all(|d| d.is_ascii_digit()) {
+                st.cur.clear();
+                st.has = false; // fd numarası (`2>err`)
+            }
+            st.flush();
+            let plain_in = x == '<' && !matches!(ch.get(i + 1), Some('<' | '>' | '&' | '('));
+            while matches!(ch.get(i + 1), Some('<') | Some('>')) {
+                i += 1;
+            }
+            st.skip = true;
+            st.in_rd = plain_in;
+            i += 1;
+            continue;
+        }
+        st.cur.push(x);
+        st.has = true;
+        i += 1;
+    }
+    st.flush();
+    if let Some(v) = ins.as_mut() {
+        v.extend(st.ins.iter().cloned());
+    }
+    st.out
+}
+
+/// mode-guard.ts `bracketParts`: kapanmamış `[` içeren belirteçte önek program parçasıdır, `[` sonrası ayrı dosya adı adayıdır; kapalı `[..]` için belirteç de kalır.
+fn bracket_parts(t: &str) -> Vec<&str> {
+    let Some(i0) = t.find('[') else { return vec![t] };
+    let mut out: Vec<&str> = if t[i0..].contains(']') { vec![t] } else { Vec::new() };
+    let mut i = Some(i0);
+    let mut n = 0;
+    while let Some(p) = i {
+        if n >= 64 {
+            break; // ilk 64 `[` (ikinci dereceden büyümeyi önler)
+        }
+        n += 1;
+        let rest = t[p + 1..].trim_end_matches(']');
+        if !rest.is_empty() {
+            out.push(rest);
+        }
+        i = t[p + 1..].find('[').map(|q| p + 1 + q);
+    }
+    if let Some(last) = t.rfind('[') {
+        let rest = t[last + 1..].trim_end_matches(']');
+        if !rest.is_empty() {
+            out.push(rest);
+        }
+    }
+    out
+}
+
+/// mode-guard.ts `safeProg`: satır içi programdaki zararsız `$`/`>` ayıklanır — awk/perl alan başvurusu (`$1`, `$NF`, `$F[0]`, `$_`) ve awk karşılaştırması (programda `print` yoksa ya da tüm `>` ilk `{`ten önceyse).
+fn safe_prog(prog: &str, kind: &str) -> String {
+    static AWK_F: OnceLock<Regex> = OnceLock::new();
+    static PERL_F: OnceLock<Regex> = OnceLock::new();
+    let mut p = if kind == "awk" {
+        // `$NF` ardından kelime karakteri yok (TS `NF(?![\w])`); `\w` ASCII
+        re(&AWK_F, r"\$(?:[0-9]+|NF)").replace_all(prog, |c: &regex::Captures| {
+            let m = c.get(0).unwrap();
+            let after = prog[m.end()..].chars().next();
+            if m.as_str() == "$NF" && after.is_some_and(|a| a.is_ascii_alphanumeric() || a == '_') { m.as_str().to_string() } else { " ".to_string() }
+        }).into_owned()
+    } else {
+        re(&PERL_F, r"\$(?:[0-9]+|_|F\[)").replace_all(prog, |c: &regex::Captures| {
+            let m = c.get(0).unwrap();
+            let s = m.as_str();
+            let after = prog[m.end()..].chars().next();
+            if s == "$_" && after.is_some_and(|a| a.is_ascii_alphanumeric() || a == '_') { s.to_string() } else if s == "$F[" { "[".to_string() } else { " ".to_string() }
+        }).into_owned()
+    };
+    if kind == "awk" {
+        let (gt, f) = (p.rfind('>'), p.find('{'));
+        if let Some(g) = gt {
+            if !p.to_ascii_lowercase().contains("print") || f.is_some_and(|f| g < f) {
+                p = p.replace('>', " ");
+            }
+        }
+    }
+    p
+}
+
+/// mode-guard.ts `operandReads`: awk/perl satır içi program + dosya işleneni (`awk '/x/{print}' P`, `perl -ne '…' P`): program yazamıyorsa işlenenler okumadır.
+fn operand_reads(raw: &str, kind: &str) -> Option<HashSet<String>> {
+    static PROG_BAD: OnceLock<Regex> = OnceLock::new();
+    static NP_FLAGS: OnceLock<Regex> = OnceLock::new();
+    static NP_E: OnceLock<Regex> = OnceLock::new();
+    let w = sh_words(raw);
+    let k = w.iter().position(|x| interp_re().is_match(&format!(" {}", fold(&x.0))))?;
+    if kind != "awk" && kind != "perl" {
+        return None;
+    }
+    let mut i = k + 1;
+    let prog: Option<String>;
+    if kind == "awk" {
+        while i < w.len() && w[i].0.starts_with('-') {
+            let f = &w[i].0;
+            if f == "-F" || f == "-v" {
+                i += 2;
+            } else if f.strip_prefix("-F").and_then(|r| r.chars().next()).is_some_and(|c| !crate::text::is_js_ws(c)) {
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+        prog = w.get(i).map(|x| x.0.clone());
+        i += 1;
+    } else {
+        let (flags, flags_e) = (re(&NP_FLAGS, r"^-[nplaw0-9]+$"), re(&NP_E, r"^-[nplaw0-9]*e$"));
+        let mut np = false;
+        let mut p: Option<String> = None;
+        while i < w.len() && w[i].0.starts_with('-') {
+            let f = &w[i].0;
+            if flags.is_match(f) {
+                np = np || f.contains(['n', 'p']);
+                i += 1;
+            } else if flags_e.is_match(f) {
+                np = np || f.contains(['n', 'p']);
+                p = w.get(i + 1).map(|x| x.0.clone());
+                i += 2;
+                break;
+            } else {
+                return None;
+            }
+        }
+        if !np {
+            return None;
+        }
+        prog = p;
+    }
+    let prog = safe_prog(&prog?, kind);
+    let bad = re(&PROG_BAD, r"[>|`$]|&⟨s⟩*\{|::|⟨b⟩system⟨b⟩|⟨b⟩getline⟨b⟩|@|⟨b⟩(?:open|close|exec|qx|unlink|rename|require|eval|do|use|sysopen|binmode|select|pipe|fork|kill|chmod|chown|utime|truncate|mkdir|rmdir|syscall|link|symlink|readpipe|shift|pop|argv|env|environ|print⟨s⟩*\{|printf⟨s⟩*\{)⟨b⟩");
+    if bad.is_match(&prog.to_ascii_lowercase()) {
+        return None;
+    }
+    let ops: Vec<&String> = w.get(i..).unwrap_or(&[]).iter().map(|x| &x.0).collect();
+    // boş/çok kısa işlenen artığı siler; çok işlenen ikinci dereceden tarama (B3/B7); uzunluk UTF-16 birimi (TS `.length`)
+    if ops.is_empty() || ops.len() > 64 || ops.iter().any(|x| x.encode_utf16().count() < 3 || x.starts_with('-') || x.chars().any(|c| "=<>|;&".contains(c) || crate::text::is_js_ws(c))) {
+        return None;
+    }
+    Some(ops.into_iter().cloned().collect())
+}
+
+/// mode-guard.ts `interpReadScan`: yorumlayıcı segmentinde korunan yol yalnız okuma kalıplarındaysa tarama metni (okuma kalıpları silinmiş) ve işlenen kümesi; değilse None (tüm segment taranır).
+fn interp_read_scan(clean: &str, raw: &str, folded_clean: &str, interp_cmd: &str) -> Option<(String, HashSet<String>)> {
+    static INTERP_WRITE: OnceLock<Regex> = OnceLock::new();
+    static OPEN_WORD: OnceLock<Regex> = OnceLock::new();
+    static OPEN_MODE: OnceLock<Regex> = OnceLock::new();
+    static FLAG_I: OnceLock<Regex> = OnceLock::new();
+    static SHELLISH: OnceLock<Regex> = OnceLock::new();
+    static READ_FORMS: OnceLock<Vec<Regex>> = OnceLock::new();
+    let kind = interp_kind(folded_clean);
+    let write = re(
+        &INTERP_WRITE,
+        r#"write|append|trunc|renam|unlink|remov|rmtree|rmdir|copy|cpsync|extract|symlink|link|mkdir|makedirs|chmod|chown|utime|touch|mkfifo|mknod|mkdtemp|savefig|to_csv|to_json|to_file|tofile|pickle|⟨b⟩dump⟨b⟩|shutil|subprocess|child_process|spawn|exec|system|popen|fork|eval|getattr|__import__|globals|builtins|reflect|fromcharcode|atob|base64|⟨b⟩chr\(|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|⟨b⟩function⟨s⟩*\(|⟨b⟩import⟨s⟩*\(|\[[^\]"'`\[]*["'`][^\]\[]*\+|\.(?:rm|cp)[a-z0-9_]*\(|⟨b⟩os\.(?:replace|open|fdopen)|sysopen|o_(?:wr|rd|creat|append)|wronly|file\.new|file::|logging|sqlite|shelve|dbm|--in-place|inplace|\$\{?\^i"#,
+    )
+    .is_match(interp_cmd);
+    let open_mode = re(&OPEN_WORD, r"⟨b⟩(?:open[a-z0-9_]*|zipfile|tarfile|gzip|bz2|lzma)⟨b⟩").is_match(interp_cmd)
+        && re(&OPEN_MODE, r#"(?:,|⟨b⟩mode⟨s⟩*=|⟨b⟩flag⟨s⟩*:)⟨s⟩*\\?["'][rwax]?[+wax][bt]*\\?["']"#).is_match(interp_cmd);
+    // perl/ruby `-i`, `-pi`, `-0pi`, `-p0i`, `-i.bak`; `-M`/`-I`/`-F`/`-m` değeri bayrak sayılmaz (`-Mstrict`, `-Ilib`)
+    let flag_i = re(&FLAG_I, r"(?:^|⟨s⟩)-[0-9A-EG-HJ-LN-Za-ln-z]*i").is_match(folded_clean);
+    if write || open_mode || flag_i {
+        return None;
+    }
+    if kind != "other" && re(&SHELLISH, r"[`|]|qx|%x|⟨b⟩getline⟨b⟩").is_match(&folded_clean.to_ascii_lowercase()) {
+        return None;
+    }
+    // ortam değişkeniyle kanca/bayrak enjeksiyonu: komutun herhangi bir yerinde ise okuma beyaz listesi geçersiz (TS ENV_INJECT)
+    static ENV_INJECT: OnceLock<Regex> = OnceLock::new();
+    if re(&ENV_INJECT, r#"(?:^|[⟨WS⟩;&|('"])(?i-u:perl5opt|perl5lib|perllib|rubyopt|rubylib|node_options|pythonstartup|pythonpath)⟨s⟩*="#).is_match(interp_cmd) {
+        return None;
+    }
+    // okuma kalıpları: yol dizesi tam ve tek başına (birleştirme/değişken yok); ASCII küçük harfli kopyada eşleşir, ham metinde silinir (bayt konumları aynı)
+    let forms = READ_FORMS.get_or_init(|| {
+        let p = r#"[^⟨WS⟩'"\x60,()|<>;&]+"#;
+        let q = r#"["']"#;
+        // TS `LB` = `(?<![\w.$\u0080-￿])` (ardına bakma yok): önek karakteri 1. grupta yakalanır ve silinirken geri yazılır
+        let lb = r"(^|[^A-Za-z0-9_.$\x{80}-\x{10FFFF}])";
+        [
+            format!(r"{lb}open\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?(?:,⟨s⟩*encoding⟨s⟩*=⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*)?\)"),
+            format!(r"{lb}path\(⟨s⟩*{q}{p}{q}⟨s⟩*\)\.read_(?:text|bytes)\(⟨s⟩*\)"),
+            format!(r#"{lb}(?:fs\.|require\(["']fs["']\)\.)?(?:readfilesync|existssync|statsync|readdirsync)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"#),
+            format!(r#"{lb}(?:fs\.|require\(["']fs["']\)\.)?readfilesync\(⟨s⟩*0⟨s⟩*(?:,⟨s⟩*(?:{q}[a-z0-9_-]+{q}|\{{⟨s⟩*encoding⟨s⟩*:⟨s⟩*{q}[a-z0-9_-]+{q}⟨s⟩*\}})⟨s⟩*)?\)"#), // node: readFileSync(0[, 'enc']) = stdin okuması
+            format!(r"{lb}file\.(?:read|readlines|foreach|exist\?|open)\(⟨s⟩*{q}{p}{q}⟨s⟩*(?:,⟨s⟩*{q}r[bt]?{q}⟨s⟩*)?\)"),
+            format!(r"{lb}open⟨s⟩*\(⟨s⟩*[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*\)"),
+            format!(r"{lb}open⟨s⟩+[a-z0-9_]+⟨s⟩*,⟨s⟩*(?:{q}<{q}⟨s⟩*,⟨s⟩*)?{q}<?{p}{q}⟨s⟩*;"),
+        ]
+        .iter()
+        .map(|s| Regex::new(&js_re(s)).expect("statik regex"))
+        .collect()
+    });
+    let mut text = clean.to_string();
+    for r in forms {
+        let lc = text.to_ascii_lowercase();
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0usize;
+        for c in r.captures_iter(&lc) {
+            let (m, g) = (c.get(0).unwrap(), c.get(1).unwrap());
+            out.push_str(&text[last..m.start()]);
+            out.push_str(&text[g.range()]); // önek karakteri kalır
+            out.push(' ');
+            last = m.end();
+        }
+        out.push_str(&text[last..]);
+        text = out;
+    }
+    // artakalan program yolu başka çağrıya taşıyabilir (mode-guard.ts READ_RESIDUE)
+    static RESIDUE: OnceLock<Regex> = OnceLock::new();
+    static WS_SPLIT_R: OnceLock<Regex> = OnceLock::new();
+    let mut ins: Vec<String> = Vec::new();
+    let ws = sh_words_ins(raw, Some(&mut ins));
+    static PROG_FLAG: OnceLock<Regex> = OnceLock::new();
+    // yorumlayıcıda program bayrağı: stdin veri (program `-c`/`-e`ten gelir; aksi halde stdin program olurdu); awk'ta program konumsal
+    let prog_flag = kind == "awk" || ws.iter().any(|x| !x.1 && re(&PROG_FLAG, r"^(?:-[A-Za-z]*[ceE]|--(?:eval|print))$").is_match(&x.0));
+    if preloads(&ws, &interp_name(folded_clean)) {
+        return None; // ön yükleme (`node -r`, `perl -M`/`-I`, `ruby -r`): kanca betiği programın okuduğu dosyayı değiştirebilir
+    }
+    let mut drop = operand_reads(raw, kind).unwrap_or_default();
+    if prog_flag {
+        // `python3 -c '…' < korunan`: stdin yönlendirmesi okumadır. Yalnız yönlendirme biçimi (`< yol`) silinir; programın içindeki aynı yol anması kalır ve denetlenir (TS ile aynı)
+        for x in &ins {
+            let r = Regex::new(&js_re(&format!(r"<⟨s⟩*{}(?:[⟨WS⟩;&|<>()]|$)", regex::escape(x)))).expect("yönlendirme regex");
+            let mut out = String::with_capacity(text.len());
+            let mut last = 0usize;
+            for m in r.find_iter(&text) {
+                let tail = text[m.start()..m.end()].chars().last().filter(|c| ";&|<>()".contains(*c) || crate::text::is_js_ws(*c)); // `$` ile biten eşleşmede terminatör yok
+                out.push_str(&text[last..m.start()]);
+                out.push(' ');
+                if let Some(c) = tail {
+                    out.push(c); // bitiş karakteri ileri bakış gibi korunur
+                }
+                last = m.end();
+            }
+            out.push_str(&text[last..]);
+            text = out;
+        }
+    }
+    let residue: String = if drop.is_empty() {
+        text.clone()
+    } else {
+        // işlenen yolları (tam belirteç eşleşmesi) artık denetimine girmez (TS: `split(/\s+/).filter(!drop.has).join(" ")`)
+        re(&WS_SPLIT_R, r"⟨s⟩+").split(&text).filter(|x| !drop.contains(*x)).collect::<Vec<_>>().join(" ")
+    };
+    if re(&RESIDUE, r"open|readfilesync|existssync|statsync|readdirsync|file\.(?:read|foreach|exist)|⟨b⟩path⟨s⟩*\(|read_(?:text|bytes)|\.name⟨b⟩|\.path⟨b⟩|\.fileno|⟨b⟩shift⟨b⟩|⟨b⟩pop⟨b⟩|readpipe|⟨b⟩delete⟨b⟩|⟨b⟩arg[vc0]|\$0|to_path|attrgetter|fileio|fileutils").is_match(&{
+        let f = fold(&residue).to_ascii_lowercase();
+        if kind == "awk" { f.replace("$0", " ") } else { f } // awk'ta `$0` kayıt metnidir, betik adı değil
+    }) {
+        return None;
+    }
+    Some((text, drop))
+}
+
+/// Ayrı değer alan uzun seçenekler (`--suffix .bak`, `--exclude x`): değer işlenen sayılmaz.
+const VALUE_LONG: &[&str] = &["--suffix", "--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--rsh", "--chmod", "--chown", "--rsync-path", "--files-from"];
+/// Değer almayan bilinen uzun seçenekler; başka her uzun seçenek (kısaltmalar dahil) hedeften emin olunamaması sayılır.
+const KNOWN_LONG: &[&str] = &[
+    "--recursive", "--archive", "--force", "--verbose", "--preserve", "--update", "--dry-run", "--no-clobber", "--remove-destination", "--parents", "--dereference", "--no-dereference", "--interactive",
+    "--relative", "--backup", "--compress", "--progress", "--delete", "--partial", "--human-readable", "--times", "--perms", "--links", "--checksum", "--quiet", "--no-target-directory",
+];
+
+/// mode-guard.ts `COPY_CMD` eşleşmeleri (`g`): TS ileri bakışı tüketilmez; burada eşleşmenin yuttuğu sondaki boşluk bir sonraki arama için geri verilir.
+fn copy_cmd_names(folded_clean: &str) -> Vec<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = re(&R, r"(?:^|⟨s⟩)(?:⟨S⟩*/)?((?i-u:cp|install|rsync|ln|scp|tar|unzip))(?:⟨s⟩|$)");
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos <= folded_clean.len() {
+        let Some(c) = r.captures_at(folded_clean, pos) else { break };
+        let m = c.get(0).unwrap();
+        out.push(c[1].to_lowercase());
+        let mut end = m.end();
+        if let Some(last) = folded_clean[..end].chars().next_back() {
+            if crate::text::is_js_ws(last) && end > m.start() + c[1].len() {
+                end -= last.len_utf8(); // ileri bakış gibi: boşluk sonraki eşleşmenin başlangıcı olabilir
+            }
+        }
+        pos = if end > pos { end } else { pos + 1 };
+    }
+    out
+}
+
+const CONTENT_SRC: &str = "\0content";
+/// mode-guard.ts `copyInfo`: cp/install/rsync/scp için (hedef işlenenler, kaynak taban adından türeyen aday yollar); hedeften emin olunamıyorsa None (çağıran tüm argümanları denetler).
+fn copy_info(raw: &str, cmd_name: &str) -> Option<(Vec<String>, Vec<(String, String)>)> {
+    let val_letters = match cmd_name {
+        "cp" => "S",
+        "install" => "Smog",
+        "rsync" => "eBTfM",
+        "scp" => "PioFScClJD",
+        _ => return None,
+    };
+    let t_short = cmd_name == "cp" || cmd_name == "install";
+    let w = sh_words(raw);
+    let k = w.iter().position(|x| fold(&basename(&x.0)).to_lowercase() == cmd_name)?;
+    let args = &w[k + 1..];
+    let first_hash_or_redir = |x: &(String, bool)| x.1 && matches!(x.0.chars().next(), Some('#' | '<' | '>'));
+    if args.iter().any(|x| x.0.chars().any(|c| "$(){}#".contains(c) || crate::text::is_js_ws(c)) || x.0.starts_with(['<', '>']) || first_hash_or_redir(x) || x.0 == ";" || x.0 == "+" || x.0 == "-exec") {
+        return None;
+    }
+    if args.iter().any(|x| x.0 == "--remove-source-files" || x.0 == "--remove-sent-files") {
+        return None;
+    }
+    let mut ops: Vec<String> = Vec::new();
+    let mut tgt: Vec<String> = Vec::new();
+    let mut end_opts = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        let x = args[i].0.as_str();
+        if end_opts || !x.starts_with('-') || x == "-" {
+            ops.push(x.to_string());
+            i += 1;
+            continue;
+        }
+        if x == "--" {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if x.starts_with("--") {
+            let (name, has_val) = (x.split('=').next().unwrap(), x.contains('='));
+            if name == "--backup-dir" {
+                return None; // rsync: yedek dizini hedef gibi yazılır (B5)
+            }
+            if name == "--target-directory" {
+                if has_val {
+                    tgt.push(x[x.find('=').unwrap() + 1..].to_string());
+                } else if let Some(n) = args.get(i + 1) {
+                    tgt.push(n.0.clone());
+                    i += 1;
+                }
+            } else if VALUE_LONG.contains(&name) {
+                if !has_val {
+                    i += 1;
+                }
+            } else if !KNOWN_LONG.contains(&name) || has_val {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        if x.len() < 2 || !x[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let letters: Vec<char> = x.chars().collect();
+        for j in 1..letters.len() {
+            let ch = letters[j];
+            let last = j == letters.len() - 1;
+            if (cmd_name == "cp" && "lsH".contains(ch)) || (cmd_name == "install" && ch == 'd') {
+                return None; // cp sabit/sembolik bağ, install -d: hedef belirsiz (B4/B6)
+            }
+            if val_letters.contains(ch) || (ch == 't' && t_short) {
+                if !last {
+                    return None; // `-m644`, `-t<dizin>`: bitişik değer
+                }
+                if let Some(n) = args.get(i + 1) {
+                    i += 1;
+                    if ch == 't' {
+                        tgt.push(n.0.clone());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if tgt.is_empty() && ops.len() < 2 {
+        return None; // tek işlenen: hedef/kaynak belirsiz
+    }
+    if tgt.iter().any(|t| t.is_empty()) {
+        return None; // `--target-directory= x`: boş değer
+    }
+    if tgt.len() > 1 || ops.len() > 200 {
+        return None; // birden çok -t ya da çok işlenen: aday sayısı sınırı (B3, kanca zaman aşımı)
+    }
+    let slash = |d: &str| d.trim_end_matches('/').to_string();
+    let (dests, srcs): (Vec<String>, Vec<String>) = if tgt.is_empty() { (vec![ops[ops.len() - 1].clone()], ops[..ops.len() - 1].to_vec()) } else { (tgt.clone(), ops.clone()) };
+    let mut synth: Vec<(String, String)> = Vec::new();
+    for s in &srcs {
+        let content = s.ends_with('/') || s == "." || s.ends_with("/."); // BSD/macOS `cp -R src/ dst` de içeriği kopyalar
+        if content {
+            // içerik kopyası (`src/`, `src/.`): hedefin altında ne oluşacağı bilinmez → hedef korunan dizinin atası/eşi olamaz
+            for d in &dests {
+                synth.push((d.clone(), CONTENT_SRC.to_string()));
+            }
+            continue;
+        }
+        let b = basename(&slash(s));
+        if !b.is_empty() && b != "." && b != ".." {
+            for d in &dests {
+                synth.push((format!("{}/{}", slash(d), b), s.clone()));
+            }
+        }
+    }
+    Some((dests, synth))
+}
+
 /// Komutu tırnak dışındaki ayraçlarda (`;`, `&`, `|`, `(`, backtick, satır sonu) böler; tırnak/ters bölü atılır.
 #[cfg(test)]
 fn segments(cmd: &str) -> Vec<String> {
@@ -625,13 +1240,105 @@ fn segments(cmd: &str) -> Vec<String> {
 }
 
 /// TS `segmentsEx`: (parça, açan ayraç, kapatan ayraç; `&&`/`||` birleşik) — cd kapsamı (alt kabuk/boru/arka plan) için.
-fn segments_ex(cmd: &str) -> Vec<(String, String, String)> {
+/// mode-guard.ts `substEnd`: ikamenin son karakterinin indeksi (kapanış yoksa son karakter); `$(` için parantez derinliği sayılır.
+fn subst_end(c: &[char], i: usize, nest: usize) -> usize {
+    let n = c.len();
+    if nest > 40 {
+        return n;
+    }
+    if c[i] == '`' {
+        let mut j = i + 1;
+        while j < n {
+            if c[j] == '\\' {
+                j += 1;
+            } else if c[j] == '`' {
+                return j;
+            }
+            j += 1;
+        }
+        return n;
+    }
+    let (mut depth, mut q): (i32, Option<char>) = (1, None);
+    let mut j = i + 2;
+    while j < n {
+        let ch = c[j];
+        if q == Some('\'') {
+            if ch == '\'' {
+                q = None;
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '\\' {
+            j += 2;
+            continue;
+        }
+        let sub = ch == '`' || (ch == '$' && c.get(j + 1) == Some(&'('));
+        if q == Some('"') {
+            if ch == '"' {
+                q = None;
+            } else if sub {
+                j = subst_end(c, j, nest + 1);
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            q = Some(ch);
+            j += 1;
+            continue;
+        }
+        if sub {
+            j = subst_end(c, j, nest + 1) + 1;
+            continue;
+        }
+        if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return j;
+            }
+        }
+        j += 1;
+    }
+    n
+}
+
+/// İç içe ikame sınırı aşıldı: fail-closed reddedilir (TS `DEEP`).
+const DEEP: &str = "\0deep";
+
+/// Komut ikamesini işler (TS segmentsEx ikame kolu): dış metne `$( gövde )` boşluklu eklenir, gövde ek segment olur; yeni dizin döner.
+fn subst_apply(chars: &[char], i0: usize, depth: usize, extras: &mut Vec<(String, String, String, String)>, cur: &mut String, prev: &mut Option<char>) -> usize {
+    let dollar = chars[i0] == '$';
+    let e = subst_end(chars, i0, 0);
+    let b0 = i0 + if dollar { 2 } else { 1 };
+    let body: String = if b0 <= e.min(chars.len()) { chars[b0..e.min(chars.len())].iter().collect() } else { String::new() };
+    if depth < 4 {
+        extras.extend(segments_ex_d(&body, depth + 1));
+    } else {
+        extras.push((DEEP.to_string(), DEEP.to_string(), String::new(), String::new()));
+    }
+    cur.push_str(if dollar { "$( " } else { "` " });
+    cur.push_str(&body);
+    cur.push_str(if dollar { " )" } else { " `" });
+    *prev = Some(chars[e.min(chars.len() - 1)]);
+    e + 1
+}
+
+fn segments_ex(cmd: &str) -> Vec<(String, String, String, String)> {
+    segments_ex_d(cmd, 0)
+}
+
+fn segments_ex_d(cmd: &str, depth: usize) -> Vec<(String, String, String, String)> {
     static CONT: OnceLock<Regex> = OnceLock::new();
     let c = re(&CONT, r"\\\r?\n").replace_all(cmd, "");
     let chars: Vec<char> = c.chars().collect();
-    let mut out: Vec<(String, String, String)> = Vec::new();
+    let mut out: Vec<(String, String, String, String)> = Vec::new();
+    let mut extras: Vec<(String, String, String, String)> = Vec::new();
     let mut cur = String::new();
     let mut pre = String::new();
+    let mut st = 0usize; // ham parçanın başlangıcı (TS `raw`: tırnaklı hali)
     let mut q: Option<char> = None;
     let mut idx = 0usize;
     let mut prev: Option<char> = None; // TS `c[i - 1]`: son tüketilen ham karakter
@@ -641,6 +1348,18 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String)> {
         let p = prev;
         prev = Some(ch);
         if let Some(qc) = q {
+            if qc == '"' && ch == '\\' && matches!(chars.get(idx), Some('"' | '\\' | '$' | '`')) {
+                let n = chars[idx];
+                idx += 1;
+                cur.push(n); // kabukta çift tırnak içinde `\"` tırnağı kapatmaz
+                prev = Some(n);
+                continue;
+            }
+            if qc == '"' && (ch == '`' || (ch == '$' && chars.get(idx) == Some(&'('))) {
+                // komut ikamesi: dış segment bütün kalır, gövde ayrıca denetlenir (TS substEnd)
+                idx = subst_apply(&chars, idx - 1, depth, &mut extras, &mut cur, &mut prev);
+                continue;
+            }
             if ch == qc {
                 q = None;
             } else {
@@ -661,20 +1380,31 @@ fn segments_ex(cmd: &str) -> Vec<(String, String, String)> {
             }
             continue;
         }
+        if ch == '`' || (ch == '$' && chars.get(idx) == Some(&'(')) {
+            // tırnaksız `$(…)`/`…`: aynı (`cp $(dirname x)/a P`)
+            idx = subst_apply(&chars, idx - 1, depth, &mut extras, &mut cur, &mut prev);
+            continue;
+        }
         if ch == '|' && p == Some('>') {
             cur.push(ch); // F-vlad-412: `>|` noclobber yönlendirmesi bölünmez
             continue;
         }
+        if ch == '&' && (p == Some('>') || p == Some('<') || chars.get(idx) == Some(&'>')) {
+            cur.push(ch); // `>&`, `<&`, `&>` yönlendirmesi bölünmez (`cp a 2>&1 P`, `echo x >& P`)
+            continue;
+        }
         if ";&|(`\n".contains(ch) {
             let post = if (ch == '&' || ch == '|') && chars.get(idx) == Some(&ch) { format!("{ch}{ch}") } else { ch.to_string() };
-            out.push((std::mem::take(&mut cur), pre.clone(), post));
+            out.push((std::mem::take(&mut cur), chars[st..idx - 1].iter().collect(), pre.clone(), post));
             pre = ch.to_string();
+            st = idx;
             continue;
         }
         cur.push(ch);
     }
-    out.push((cur, pre, String::new()));
-    out.into_iter().map(|(s, a, b)| (crate::text::js_trim(&s).to_string(), a, b)).filter(|x| !x.0.is_empty()).collect()
+    out.push((cur, chars[st..].iter().collect(), pre, String::new()));
+    out.extend(extras);
+    out.into_iter().map(|(s, r, a, b)| (crate::text::js_trim(&s).to_string(), crate::text::js_trim(&r).to_string(), a, b)).filter(|x| !x.0.is_empty()).collect()
 }
 
 /// mode-guard.ts `cdOf`: segmentte `cd`/`pushd`/`chdir` (başta ya da `{`/`then`/`builtin` … sonrası). `None` = cd yok; `Some(None)` = HOME; `Some(Some(t))` = hedef.
@@ -1114,7 +1844,7 @@ mod tests {
 
     #[test]
     fn segments_split() {
-        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e)", "f"]);
+        assert_eq!(segments("a; b && c | d (e) `f`"), vec!["a", "b", "c", "d", "e) ` f `", "f"]); // ikame metni bütün kalır, gövde ayrıca
         assert_eq!(segments("v\"la\"d mode 'x;y' a\\;b"), vec!["vlad mode x;y a;b"]);
         assert_eq!(segments("x \\"), vec!["x"]);
     }
@@ -1154,6 +1884,36 @@ mod tests {
             set_secret_dir_for_tests(None);
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// F-vlad-350: test/hooks/mode-guard-readonly.test.ts ile PAYLAŞILAN karşıt-girdi tablosu (TS eşi): `allow` salt okuma geçer, `deny` yazma eşi reddedilir.
+    #[test]
+    fn readonly_table() {
+        let t = Tmp::new("ro");
+        let (kb, vh, cwd, sc) = (format!("{}/kb", t.root), format!("{}/vh", t.root), t.cwd(), format!("{}/scratch", t.root));
+        std::fs::create_dir_all(format!("{vh}/dist/hooks")).unwrap();
+        std::fs::create_dir_all(format!("{sc}/bench/h")).unwrap();
+        std::fs::create_dir_all(&kb).unwrap();
+        std::fs::write(format!("{kb}/mode.json"), "{}").unwrap();
+        let (mut allow, mut deny) = (0, 0);
+        for line in include_str!("../../../test/hooks/mode-guard-readonly.cases.tsv").lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let mut p = line.splitn(3, '\t');
+            let (kind, cls, cmd) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
+            let cmd = cmd.replace('⏎', "\n").replace("$KB", &kb).replace("$VH", &vh).replace("$CWD", &cwd).replace("$SC", &sc);
+            let r = check_worker_mode("Bash", &input(&[("command", &cmd)]), Some(&kb), Some(&vh), Some(&cwd)).unwrap();
+            match kind {
+                "allow" => {
+                    allow += 1;
+                    assert_eq!(r, None, "geçmeliydi [{cls}]: {cmd}");
+                }
+                "deny" => {
+                    deny += 1;
+                    assert!(r.is_some(), "reddedilmeliydi [{cls}]: {cmd}");
+                }
+                _ => panic!("bilinmeyen tür: {kind}"),
+            }
+        }
+        assert!(allow >= 15 && deny >= 15, "tablo küçük: allow={allow} deny={deny}");
     }
 
     // K1 (T20261128-01): test/hooks/mode-guard.test.ts APFS ad eşdeğerleri
