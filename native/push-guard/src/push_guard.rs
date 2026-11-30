@@ -1,6 +1,6 @@
 //! src/hooks/push-guard.ts `checkWorkerPush` birebir.
 
-use crate::text::{js_re, js_trim};
+use crate::text::{is_js_ws, js_re, js_trim};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -23,13 +23,32 @@ pub fn check_worker_push(command: &str, own_id: Option<&str>) -> Option<&'static
     // T20261130-01 (TS ile aynı): `push-guard` (dizin/dosya/ileti adı) push sözcüğü değildir; `\bpush\b` tireyi sınır sayıp bunları yakalıyordu
     static PG_NAME: OnceLock<Regex> = OnceLock::new();
     let bare = re(&PG_NAME, "⟨b⟩(?i-u:push-guard)⟨b⟩").replace_all(&bare, "pg").into_owned();
+    // F-vlad-425 (TS ile aynı): `http-push.c` yol adı push sözcüğü değil; gerçek `git http-push` aşağıdaki PUSH_FAMILY ile yakalanır
+    static HP_NAME: OnceLock<Regex> = OnceLock::new();
+    let bare = re(&HP_NAME, "⟨b⟩http-push⟨b⟩").replace_all(&bare, "hp").into_owned();
+    // F-vlad-425: send-pack/http-push/remote-<yardımcı> git alt komutu konumunda (global seçenekler atlanarak) ya da `git-<ad>` ikilisi. Tırnak içi boşluk `_` olur
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    static FAMILY: OnceLock<Regex> = OnceLock::new();
+    static FAMILY_BIN: OnceLock<Regex> = OnceLock::new();
+    let spq: String = re(&QUOTED, r#""[^"]*"|'[^']*'"#)
+        .replace_all(c, |m: &regex::Captures| m[0].chars().map(|ch| if is_js_ws(ch) { '_' } else { ch }).collect::<String>())
+        .chars()
+        .filter(|ch| !matches!(ch, '"' | '\'' | '\\'))
+        .collect();
+    const SUB: &str = r"(?:send-pack|http-push|remote-[A-Za-z0-9_+.\-]+)(?:$|[^A-Za-z0-9_.\-])";
+    let family = re(
+        &FAMILY,
+        &format!(r"(?:^|[⟨WS⟩;&|(){{}}`])(?:⟨S⟩*/)?[Gg][Ii][Tt](?:⟨s⟩+(?:-[cC]⟨s⟩+⟨S⟩+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env|attr-source)⟨s⟩+⟨S⟩+|-[A-Za-z\-]⟨S⟩*))*⟨s⟩+{SUB}"),
+    );
+    let family_bin = re(&FAMILY_BIN, &format!(r"(?:^|[⟨WS⟩;&|(){{}}`/])[Gg][Ii][Tt]-{SUB}"));
+    let push_like = family.is_match(&spq) || family_bin.is_match(&spq);
     // F-vlad-405: TS `/\bgit\b/i` (non-unicode /i yalnız ASCII katlar = `(?i-u:…)`)
-    if !re(&GIT, "⟨b⟩(?i-u:git)⟨b⟩").is_match(&bare) || !re(&PUSH, "⟨b⟩(?i-u:push)⟨b⟩").is_match(&bare) {
+    if !push_like && (!re(&GIT, "⟨b⟩(?i-u:git)⟨b⟩").is_match(&bare) || !re(&PUSH, "⟨b⟩(?i-u:push)⟨b⟩").is_match(&bare)) {
         return None;
     }
     let allowed = re(
         &ALLOWED,
-        r#"^(?:cd [^⟨WS⟩;&|$`"'()<>*?{}\\]+ && )?git push(?: -u| --set-upstream)? origin vlad/(T[0-9]{8}-[0-9]+)(?: 2>&1)?$"#,
+        r#"^(?:cd [^⟨WS⟩;&|$`"'()<>*?{}\\]+ && )?git (?:push(?: -u| --set-upstream)?|send-pack) origin vlad/(T[0-9]{8}-[0-9]+)(?: 2>&1)?$"#,
     );
     let Some(m) = allowed.captures(c) else { return Some(NOT_PATTERN) };
     if let Some(id) = own_id {
@@ -97,6 +116,26 @@ mod tests {
         for cmd in ["git push origin main", "git add native/push-guard/x && git push -f origin main", "git commit -m \"push-guard\"; git push origin main", "git -c alias.push-guard=push push-guard origin main",
             "git config alias.pg push", "git push-guard; git push origin +main", "git push -guard origin main"] {
             assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn push_family_send_pack() {
+        // F-vlad-425 (TS test/hooks/push-guard.test.ts ile aynı vakalar)
+        assert_eq!(check_worker_push(&format!("git send-pack origin vlad/{ID}"), Some(ID)), None);
+        for cmd in [
+            "git send-pack origin main", "git send-pack /srv/repo.git main", "git send-pack --force origin main", &format!("git send-pack origin vlad/{ID}:main"), "git send-pack --all origin",
+            "git http-push https://h/r.git main", "git remote-https origin https://h/r.git", "git remote-http origin http://h/r.git", "git remote-ext origin x", "git remote-curl origin https://h/r.git",
+            "git -c core.sshCommand=x send-pack origin main", "git -C /w send-pack origin main", "git --git-dir=/g send-pack origin main", "git --git-dir /g send-pack origin main", "git -c \"a b\" -C /w send-pack origin main",
+            "git --no-pager send-pack origin main", "/usr/bin/git send-pack origin main", "GIT send-pack origin main", "FOO=1 git send-pack origin main", "(git send-pack origin main)", "true && git send-pack origin main",
+            "git-send-pack origin main", "/usr/lib/git-core/git-send-pack origin main", "/usr/lib/git-core/git-http-push https://h/r.git main", "git-remote-https origin https://h/r.git",
+            &format!("git send-pack origin vlad/{ID} main"), "cd /x && git send-pack origin vlad/T20261112-99",
+        ] {
+            assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
+        }
+        for cmd in ["git log -- send-pack.c", "git commit -m \"send-pack notu\"", "git add builtin/send-pack.c http-push.c", "git diff -- remote-curl.c", "git log --oneline -- http-push.c", "git remote -v", "git remote add send-pack x",
+            "git status", "git commit -m 'remote-https notu'"] {
+            assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
         }
     }
 

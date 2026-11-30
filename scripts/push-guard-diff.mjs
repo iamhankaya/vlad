@@ -106,6 +106,13 @@ const pushCmds = [
   `bash -c 'git push origin main'`, `git commit -m "fix git push guard"`, "git commit -F /tmp/msg", "echo push", "git status", "gitpush", "git\u00a0push origin main",
   `\ufeffgit push origin vlad/${OWN}\ufeff`, `git push origin vlad/${OWN}\u2028`, `cd "${WT}" && git push origin vlad/${OWN}`, `cd a\u00e7 && git push origin vlad/${OWN}`,
   "égit épush", "git push origin vlad/T2026112-1", `git  push origin vlad/${OWN}`, `git push origin vlad/${OWN} `,
+  // F-vlad-425: send-pack/http-push/remote-<yardımcı> ailesi + zararsız yol/ileti adları
+  `git send-pack origin vlad/${OWN}`, "git send-pack origin main", "git send-pack /srv/r.git main", `git send-pack origin vlad/${OWN}:main`, "git http-push https://h/r.git main", "git remote-https origin https://h/r.git",
+  "git remote-ext origin x", "git -c core.sshCommand=x send-pack origin main", "git -C /w send-pack origin main", "git --git-dir=/g send-pack origin main", "git --git-dir /g send-pack origin main",
+  `git -c "a b" -C /w send-pack origin main`, "git --no-pager send-pack origin main", "/usr/bin/git send-pack origin main", "GIT send-pack origin main", "FOO=1 git send-pack origin main",
+  "(git send-pack origin main)", "true && git send-pack origin main", "git-send-pack origin main", "/usr/lib/git-core/git-http-push https://h/r.git main", "git-remote-https origin https://h/r.git",
+  `cd ${WT} && git send-pack origin vlad/${OWN}`, "git log -- send-pack.c", `git commit -m "send-pack notu"`, "git add builtin/send-pack.c http-push.c", "git diff -- remote-curl.c",
+  "git remote -v", "git remote add send-pack x", "git commit -m 'remote-https notu'", "git send-pack origin main", "git send-pack origin main", "git send-pack.c origin", "git send-packs origin",
 ];
 const modeCmds = [
   "vlad mode off", "vlad mode status", "vlad mode status --json", "VLAD mode OFF", "vlad mode STATUS", "env -u VLAD_TASK_ID vlad mode night", "node /x/dist/cli.js mode watch on",

@@ -45,6 +45,20 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
     expect(checkWorkerPush("GIT status", ID)).toBeNull();
     for (const cmd of ["gıt push", "git puſh"]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull(); // non-unicode /i ASCII dışını katlamaz (Rust (?i-u) ile aynı)
   });
+  it("F-vlad-425: send-pack/http-push/remote-<yardımcı> push sınıfındadır (kalıp dışı ret); yalnız kendi dalına send-pack geçer", () => {
+    for (const cmd of [`git send-pack origin vlad/${ID}`]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+    for (const cmd of [
+      "git send-pack origin main", "git send-pack /srv/repo.git main", "git send-pack --force origin main", `git send-pack origin vlad/${ID}:main`, "git send-pack --all origin",
+      "git http-push https://h/r.git main", "git remote-https origin https://h/r.git", "git remote-http origin http://h/r.git", "git remote-ext origin x", "git remote-curl origin https://h/r.git",
+      "git -c core.sshCommand=x send-pack origin main", "git -C /w send-pack origin main", "git --git-dir=/g send-pack origin main", "git --git-dir /g send-pack origin main", `git -c "a b" -C /w send-pack origin main`,
+      "git --no-pager send-pack origin main", "/usr/bin/git send-pack origin main", "GIT send-pack origin main", "FOO=1 git send-pack origin main", "(git send-pack origin main)", "true && git send-pack origin main",
+      "git-send-pack origin main", "/usr/lib/git-core/git-send-pack origin main", "/usr/lib/git-core/git-http-push https://h/r.git main", "git-remote-https origin https://h/r.git",
+      `git send-pack origin vlad/${ID} main`, `cd /x && git send-pack origin vlad/T20261112-99`,
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+    for (const cmd of ["git log -- send-pack.c", `git commit -m "send-pack notu"`, "git add builtin/send-pack.c http-push.c", "git diff -- remote-curl.c", "git log --oneline -- http-push.c", "git remote -v", "git remote add send-pack x",
+      "git status", "git commit -m 'remote-https notu'"])
+      expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+  });
   it("kimlik bilinmiyorsa yalnız vlad/T… biçimi aranır", () => {
     expect(checkWorkerPush("git push origin vlad/T20261112-10", null)).toBeNull();
     expect(checkWorkerPush("git push origin vlad/main", null)).not.toBeNull();
