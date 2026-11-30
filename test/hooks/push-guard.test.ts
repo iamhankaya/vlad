@@ -45,8 +45,26 @@ describe("F-vlad-324: çalışan git push — katı tam-komut kalıbı", () => {
     expect(checkWorkerPush("GIT status", ID)).toBeNull();
     for (const cmd of ["gıt push", "git puſh"]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull(); // non-unicode /i ASCII dışını katlamaz (Rust (?i-u) ile aynı)
   });
-  it("F-vlad-425: send-pack/http-push/remote-<yardımcı> push sınıfındadır (kalıp dışı ret); yalnız kendi dalına send-pack geçer", () => {
-    for (const cmd of [`git send-pack origin vlad/${ID}`]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+  it("F-vlad-425 K1: üstel geri izleme yok (sözcük döngüsü); büyük girdi < 100 ms ve karar doğru", () => {
+    for (const cmd of [`git ${"-c ".repeat(42)}x; git push --force origin main`, `git ${"--git-dir ".repeat(20000)}send-pack o m`, `${"git -c x ".repeat(5000)}send-pack`, `git ${"-c ".repeat(60)}send-pack origin main`]) {
+      const t = performance.now();
+      const r = checkWorkerPush(cmd, ID);
+      expect(performance.now() - t, cmd.slice(0, 30)).toBeLessThan(100);
+      if (!cmd.endsWith("send-pack")) expect(r, cmd.slice(0, 30)).not.toBeNull();
+    }
+  });
+  it("F-vlad-425 K1: kabuk sarmalayıcı, .exe, kaçışlı boşluk, ikame değer, takma ad, ${IFS}, yönlendirme", () => {
+    for (const cmd of [
+      "bash -c 'git send-pack origin main'", `sh -c "git send-pack origin main"`, `eval "git send-pack origin main"`, "git.exe send-pack origin main", "/mingw64/bin/git.exe send-pack origin main",
+      "git -C /my\\ dir send-pack origin main", "git -c remote.a\\ b.url=x send-pack origin main", "git -C $(git rev-parse --show-toplevel) send-pack origin main", "git -C `pwd` send-pack origin main",
+      "git -c alias.x=send-pack x origin main", `git -c "alias.x=!git send-pack origin main" x`, "git${IFS}send-pack origin main", "git $IFS send-pack origin main", "echo $(git send-pack origin main)", "echo `git send-pack origin main`",
+      "git >/dev/null send-pack origin main", "git > /dev/null send-pack origin main", "git 2>&1 send-pack origin main", "git -c a=b -C /w --git-dir /g --no-pager http-push x",
+      "git Send-Pack origin main", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git -C $'/my dir' send-pack origin main", "$(git --exec-path)/git-send-pack origin main", `"$(git --exec-path)/git-send-pack" origin main`,
+    ]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
+    for (const cmd of ["git config user.name x", "git config --get alias.p","git -c alias.x=status x", "git -C /my\\ dir log -- send-pack.c", `bash -c 'git log -- http-push.c'`, "git.exe status", "echo $(git rev-parse HEAD)"]) expect(checkWorkerPush(cmd, ID), cmd).toBeNull();
+  });
+  it("F-vlad-425: send-pack/http-push/remote-<yardımcı> push sınıfındadır (kalıp dışı ret; P5: send-pack için izinli dal yok)", () => {
+    for (const cmd of [`git send-pack origin vlad/${ID}`]) expect(checkWorkerPush(cmd, ID), cmd).not.toBeNull();
     for (const cmd of [
       "git send-pack origin main", "git send-pack /srv/repo.git main", "git send-pack --force origin main", `git send-pack origin vlad/${ID}:main`, "git send-pack --all origin",
       "git http-push https://h/r.git main", "git remote-https origin https://h/r.git", "git remote-http origin http://h/r.git", "git remote-ext origin x", "git remote-curl origin https://h/r.git",

@@ -1,17 +1,82 @@
 /** F-vlad-324: çalışan `git push` doğrulaması (saf). Katı tam-komut kalıbı: kabuk ayrıştırma yok, `git` ve `push` birlikte geçen her komut ya kalıba tam uyar ya reddedilir. */
-const PUSH_SUB = String.raw`(?:send-pack|http-push|remote-[A-Za-z0-9_+.-]+)(?:$|[^\w.-])`;
-const PUSH_FAMILY = new RegExp(String.raw`(?:^|[\s;&|(){}\`])(?:\S*/)?[Gg][Ii][Tt](?:\s+(?:-[cC]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env|attr-source)\s+\S+|-[A-Za-z-]\S*))*\s+${PUSH_SUB}`);
-const PUSH_FAMILY_BIN = new RegExp(String.raw`(?:^|[\s;&|(){}\`/])[Gg][Ii][Tt]-${PUSH_SUB}`); // git-send-pack, /usr/lib/git-core/git-http-push
-const ALLOWED = /^(?:cd [^\s;&|$`"'()<>*?{}\\]+ && )?git (?:push(?: -u| --set-upstream)?|send-pack) origin vlad\/(T\d{8}-\d+)(?: 2>&1)?$/;
+// F-vlad-425: `git send-pack`/`http-push`/`remote-<yardımcı>` push sözcüğü geçmeden gönderir. Regex yerine sözcük döngüsü (K1 P1: seçenek dalları örtüşen regex üstel geri izleme yapıyordu).
+const LONG_ARG = new Set(["--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env", "--attr-source"]);
+const lowerAscii = (s: string) => s.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+const isFamily = (x: string) => { const t = lowerAscii(x); return t === "send-pack" || t === "http-push" || (t.startsWith("remote-") && t.length > 7 && /^[A-Za-z0-9_+.-]+$/.test(t.slice(7))); }; // harf duyarsız: APFS'te `git Send-Pack` git-send-pack'i bulur
+/** Kabuk benzeri sözcükleme: `\x` kaçışı, `$(…)`/ters tırnak tek sözcük, `;&|(){}` ayrı sözcük; group=true tırnak içini tek sözcükte tutar, false tırnak karakterini siler. */
+function tokenize(s: string, group: boolean): string[] {
+  const out: string[] = []; let cur = ""; let has = false; let i = 0;
+  const flush = () => { if (has) out.push(cur); cur = ""; has = false; };
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "\\") { if (i + 1 < s.length) { cur += s[i + 1]; has = true; } i += 2; continue; }
+    if (ch === "$" && (s[i + 1] === "'" || s[i + 1] === '"')) { i++; continue; } // ANSI-C/yerelleştirilmiş tırnak: `$'/my dir'`
+    if (ch === '"' || ch === "'") { if (group) { const end = s.indexOf(ch, i + 1); const e = end < 0 ? s.length : end; cur += s.slice(i + 1, e); has = true; i = e + 1; } else i++; continue; }
+    if (ch === "$" && s[i + 1] === "(") { let d = 0; let j = i + 1; for (; j < s.length; j++) { if (s[j] === "(") d++; else if (s[j] === ")" && --d === 0) break; } cur += s.slice(i, j + 1); has = true; i = j + 1; continue; }
+    if (ch === "`") { const end = s.indexOf("`", i + 1); const e = end < 0 ? s.length - 1 : end; cur += s.slice(i, e + 1); has = true; i = e + 1; continue; }
+    if (/\s/.test(ch)) { flush(); i++; continue; }
+    if (ch === "&" && (cur.endsWith(">") || cur.endsWith("<"))) { cur += ch; i++; continue; } // 2>&1
+    if (";&|(){}".includes(ch)) { flush(); out.push(ch); i++; continue; }
+    cur += ch; has = true; i++;
+  }
+  flush();
+  return out;
+}
+/** 0 yönlendirme değil, 1 tek sözcük (`>/dev/null`, `2>&1`), 2 sonraki sözcüğü de tüketir (`> f`). */
+const redirect = (o: string) => { const r = o.replace(/^[0-9]+/, ""); return r.startsWith(">") || r.startsWith("<") ? (r.replace(/^[<>&]+/, "") === "" ? 2 : 1) : 0; };
+function scanTokens(t: string[], depth: number): boolean {
+  for (let i = 0; i < t.length; i++) {
+    const tok = t[i];
+    if (tok.startsWith("$(") || tok.startsWith("`")) {
+      const inner = tok.startsWith("`") ? tok.slice(1, tok.endsWith("`") && tok.length > 1 ? -1 : undefined) : tok.slice(2, tok.endsWith(")") ? -1 : undefined);
+      if (depth < 8 && scanText(inner, depth + 1)) return true; // `$(git --exec-path)/git-send-pack` için ad denetimine de düşer
+    }
+    const name = lowerAscii(tok.slice(tok.lastIndexOf("/") + 1));
+    const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+    if (bin.startsWith("git-") && isFamily(bin.slice(4))) return true; // git-send-pack, /usr/lib/git-core/git-http-push
+    if (bin !== "git") continue;
+    let j = i + 1;
+    for (; j < t.length; j++) {
+      const o = t[j];
+      if (o === "-c" || o === "-C") {
+        const v = t[j + 1];
+        if (o === "-c" && v !== undefined && v.startsWith("alias.") && v.includes("=") && depth < 8) {
+          const val = v.slice(v.indexOf("=") + 1); // alias değeri aile adı ya da `!git send-pack …` kabuk takma adı
+          if (scanText("git " + val, depth + 1) || scanText(val.startsWith("!") ? val.slice(1) : val, depth + 1)) return true;
+        }
+        j++; continue;
+      }
+      if (LONG_ARG.has(o)) { j++; continue; }
+      if (o.startsWith("-")) continue;
+      const r = redirect(o);
+      if (r === 2) { j++; continue; }
+      if (r === 1) continue;
+      break;
+    }
+    if (j < t.length && isFamily(t[j])) return true;
+    if (j < t.length && t[j] === "config" && depth < 8) { // `git config alias.sp send-pack` / `'!git send-pack …'`: takma ad kurmak sonraki çağrıyı gizler
+      for (let k = j + 1; k < t.length && !(t[k].length === 1 && ";&|(){}".includes(t[k])); k++) {
+        let v = t[k]; if (v.startsWith("alias.") && v.includes("=")) v = v.slice(v.indexOf("=") + 1);
+        const val = v.startsWith("!") ? v.slice(1) : v;
+        if (isFamily(val) || scanText("git " + val, depth + 1) || scanText(val, depth + 1)) return true;
+      }
+    }
+  }
+  return false;
+}
+/** Sözcükleme hem tırnak gruplayarak (`-c "a b"`) hem tırnak silerek (`bash -c 'git send-pack …'`) yapılır; `${IFS}` boşluk sayılır. */
+function scanText(text: string, depth: number): boolean {
+  const s = text.split("${IFS}").join(" ").split("$IFS").join(" ");
+  return scanTokens(tokenize(s, true), depth) || scanTokens(tokenize(s, false), depth);
+}
+const ALLOWED = /^(?:cd [^\s;&|$`"'()<>*?{}\\]+ && )?git push(?: -u| --set-upstream)? origin vlad\/(T\d{8}-\d+)(?: 2>&1)?$/;
 
 /** null = serbest, string = ret nedeni. shortcut: "git" ve "push" kelimeleri birlikte geçen her komut (commit mesajı dahil) reddedilir; çalışan `git commit -F <dosya>` kullanır. */
 export function checkWorkerPush(command: string, ownId: string | null): string | null {
   const c = command.replace(/\\\r?\n/g, "").trim(); // satır devamı: bash birleştirir
   // `p\ush`, `pu""sh`, `g'it'` kelime olarak aranır. T20261130-01: `push-guard` (dizin/dosya/ileti adı: `git add native/push-guard/…`, `git commit -m "fix: push-guard"`) push sözcüğü değildir; `git push-guard` git alt komutu da değil. `\bpush\b` tireyi sınır sayıp bunları yakalıyordu
-  const bare = c.replace(/["'\\]/g, "").replace(/\bpush-guard\b/gi, "pg").replace(/\bhttp-push\b/g, "hp"); // F-vlad-425: `http-push.c` yol adı push sözcüğü değil; gerçek `git http-push` PUSH_FAMILY ile ayrıca yakalanır
-  // F-vlad-425: `git send-pack`/`http-push`/`remote-<yardımcı>` da push'tur ama "push" sözcüğü geçmez. Yalnız git alt komutu konumunda (global seçenekler atlanarak) aranır: `git log -- send-pack.c`, `git commit -m "send-pack notu"` geçer. Tırnak içi boşluklar `_` yapılır (`-c "a b"` tek belirteç)
-  const spq = c.replace(/"[^"]*"|'[^']*'/g, (m) => m.replace(/\s/g, "_")).replace(/["'\\]/g, "");
-  const pushLike = PUSH_FAMILY.test(spq) || PUSH_FAMILY_BIN.test(spq);
+  const bare = c.replace(/["'\\]/g, "").replace(/\bpush-guard\b/gi, "pg").replace(/\bhttp-push\b/g, "hp"); // F-vlad-425: `http-push.c` yol adı push sözcüğü değil; gerçek `git http-push` scanText ile ayrıca yakalanır
+  const pushLike = scanText(c, 0);
   if (!pushLike && (!/\bgit\b/i.test(bare) || !/\bpush\b/i.test(bare))) return null; // F-vlad-405: büyük/küçük harf duyarsız (macOS/Windows'ta `GIT push` git'i çalıştırır; ALLOWED küçük harf kalır → ret). shortcut: değişken/ikame ile kurulan "push" (git $(echo pu)sh) kelime olarak görünmez; hook yanında glob deny katmanı kalır
   const m = ALLOWED.exec(c);
   if (!m) return "çalışan push reddedildi: komut tam kalıba uymuyor (izinli: [cd <dizin> && ]git push [-u] origin vlad/<kendi-id> [2>&1]; commit mesajında git+push geçiyorsa `git commit -F <dosya>`)";

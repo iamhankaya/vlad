@@ -113,6 +113,13 @@ const pushCmds = [
   "(git send-pack origin main)", "true && git send-pack origin main", "git-send-pack origin main", "/usr/lib/git-core/git-http-push https://h/r.git main", "git-remote-https origin https://h/r.git",
   `cd ${WT} && git send-pack origin vlad/${OWN}`, "git log -- send-pack.c", `git commit -m "send-pack notu"`, "git add builtin/send-pack.c http-push.c", "git diff -- remote-curl.c",
   "git remote -v", "git remote add send-pack x", "git commit -m 'remote-https notu'", "git send-pack origin main", "git send-pack origin main", "git send-pack.c origin", "git send-packs origin",
+  // F-vlad-425 K1 (P1–P5): sarmalayıcı, .exe, kaçışlı boşluk, ikame/ters tırnak değer, takma ad, ${IFS}, yönlendirme, ANSI-C tırnak, config alias, büyük/küçük harf
+  "bash -c 'git send-pack origin main'", `sh -c "git send-pack origin main"`, `eval "git send-pack origin main"`, "git.exe send-pack origin main", "/mingw64/bin/git.exe send-pack origin main", "git -C /my\\ dir send-pack origin main",
+  "git -c remote.a\\ b.url=x send-pack origin main", "git -C $(git rev-parse --show-toplevel) send-pack origin main", "git -C `pwd` send-pack origin main", "git -c alias.x=send-pack x origin main",
+  `git -c "alias.x=!git send-pack origin main" x`, "git${IFS}send-pack origin main", "git $IFS send-pack origin main", "echo $(git send-pack origin main)", "git >/dev/null send-pack origin main", "git > /dev/null send-pack origin main",
+  "git 2>&1 send-pack origin main", "git -C $'/my dir' send-pack origin main", "git Send-Pack origin main", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git config user.name x",
+  "$(git --exec-path)/git-send-pack origin main", `"$(git --exec-path)/git-send-pack" origin main`, "git -c alias.x=status x", "git -C /my\\ dir log -- send-pack.c", "bash -c 'git log -- http-push.c'", "git.exe status",
+  `git ${"-c ".repeat(42)}x; git push --force origin main`, `git ${"--git-dir ".repeat(300)}send-pack o m`, "git -c", "git -C", "git $(", "git `", "git --git-dir", "echo $(git send-pack", "git -c alias.=",
 ];
 const modeCmds = [
   "vlad mode off", "vlad mode status", "vlad mode status --json", "VLAD mode OFF", "vlad mode STATUS", "env -u VLAD_TASK_ID vlad mode night", "node /x/dist/cli.js mode watch on",
