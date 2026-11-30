@@ -150,27 +150,34 @@ const WORK_LIMIT: usize = 600_000;
 pub const MAX_WORKER_CMD: usize = 16384;
 pub const CMD_TOO_LONG: &str = "komut çok uzun (en çok 16384 karakter); dosyaya yazıp betik olarak çalıştır";
 
-/// `git config` değer alan seçenekleri ve alt komutları (TS `CFG_VAL_OPT`, `CFG_SUB`).
-const CFG_VAL_OPT: [&str; 8] = ["-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"];
-const CFG_SUB: [&str; 9] = ["set", "get", "unset", "list", "edit", "rename-section", "remove-section", "get-color", "get-colorbool"];
+/// Gönderimi etkileyen ya da komut çalıştıran anahtarlar (TS `PUSH_KEY`).
+fn is_push_key(l: &str) -> bool {
+    ["alias.", "url.", "remote.", "include.", "includeif.", "credential.", "pager.", "filter.", "diff.", "merge.", "gpg.", "sequence.editor", "interactive.difffilter"].iter().any(|p| l.starts_with(p))
+        || l.strip_prefix("core.").is_some_and(|r| ["pager", "sshcommand", "editor", "fsmonitor", "hookspath", "gitproxy", "askpass"].iter().any(|p| r.starts_with(p)))
+}
+/// `rename-section` hedefi olursa gönderim anahtarlarını üreten bölümler (TS `PUSH_SECTION`).
+fn is_push_section(l: &str) -> bool {
+    ["alias", "url", "remote", "include", "includeif", "credential", "pager", "filter", "diff", "merge", "gpg", "core", "sequence", "interactive"].iter().any(|s| l.strip_prefix(s).is_some_and(|r| r.is_empty() || r.starts_with('.')))
+}
+fn is_dyn(s: &str) -> bool {
+    s.contains(['$', '`', '*', '?', '['])
+}
 
-/// T20261130-03 R2 (TS `configAffectsPush`): değer taraması yalnız gönderimi etkileyen anahtarda (alias./url./remote./include./includeif.);
-/// fail-closed: anahtar konumu dinamik/joker (`$`, ters tırnak, `*?[`) ise de taranır.
-fn config_affects_push(t: &[String]) -> bool {
+/// T20261130-03 R2 (TS `configScope`): 0 hafif (aile adı + değerin kendi içi), 1 tam (eski davranış), 2 ret.
+/// Tam: PUSH_KEY sözcüğü ya da son konumsal dışında dinamik/joker konumsal. Ret: `rename-section` hedefi gönderim bölümü ya da dinamik.
+fn config_scope(t: &[String]) -> u8 {
     let end = t.iter().position(|x| is_sep(x) || bin_of(x) == "git").unwrap_or(t.len()); // sonraki `git` kendi turunda taranır → doğrusal
     let args = &t[..end];
-    if args.iter().any(|a| {
-        let l = a.to_ascii_lowercase();
-        ["alias.", "url.", "remote.", "include.", "includeif."].iter().any(|p| l.starts_with(p))
-    }) {
-        return true;
-    }
     let mut pos: Vec<&str> = Vec::new();
+    let (mut rename, mut full) = (false, false);
     let mut k = 0;
     while k < args.len() {
         let a = args[k].as_str();
+        let l = a.to_ascii_lowercase();
+        if is_push_key(&l) { full = true; }
+        if l == "rename-section" || (l.len() >= 5 && "--rename-section".starts_with(l.as_str())) { rename = true; } // parse-options tekil önek kabul eder
         let r = redirect(a);
-        if r == 2 || CFG_VAL_OPT.contains(&a) {
+        if r == 2 {
             k += 2;
             continue;
         }
@@ -178,8 +185,10 @@ fn config_affects_push(t: &[String]) -> bool {
         if r == 1 || a.starts_with('-') { continue; }
         pos.push(a);
     }
-    let key = if pos.len() > 1 && CFG_SUB.contains(&pos[0]) { pos.get(1) } else { pos.first() };
-    key.is_some_and(|k| k.contains(['$', '`', '*', '?', '[']))
+    if rename && pos.iter().any(|p| *p != "rename-section" && (is_push_section(&p.to_ascii_lowercase()) || is_dyn(p))) { return 2; }
+    if full { return 1; }
+    if pos.iter().take(pos.len().saturating_sub(1).max(1)).any(|p| is_dyn(p)) { return 1; }
+    0
 }
 
 fn scan_tokens(t: &[String], depth: u32) -> bool {
@@ -236,13 +245,15 @@ fn scan_tokens(t: &[String], depth: u32) -> bool {
         let sub = if sub.len() >= 4 && sub.is_char_boundary(sub.len() - 4) && sub[sub.len() - 4..].eq_ignore_ascii_case(".exe") { &sub[..sub.len() - 4] } else { sub };
         if is_family(sub) { return true; } // `git send-pack>o`, `git {send-pack,}`
         if t[j].starts_with('$') || t[j].starts_with('`') { return true; } // dinamik alt komut: ret
-        if t[j] == "config" && depth < 8 && config_affects_push(&t[j + 1..]) {
+        if t[j] == "config" && depth < 8 {
+            let scope = config_scope(&t[j + 1..]);
+            if scope == 2 { return true; }
             // `git config alias.sp send-pack` / `'!git send-pack …'`; sonraki `git` sözcüğüne kadar (o kendi turunda taranır) → doğrusal
             for tk in t[j + 1..].iter().take_while(|x| !is_sep(x) && bin_of(x) != "git") {
                 let mut v = tk.as_str();
                 if v.to_ascii_lowercase().starts_with("alias.") { if let Some(p) = v.find('=') { v = &v[p + 1..]; } }
                 let val = v.strip_prefix('!').unwrap_or(v);
-                if is_family(val) || scan_text(&format!("git {val}"), depth + 1) || scan_text(val, depth + 1) { return true; }
+                if is_family(val) || (scope == 1 && scan_text(&format!("git {val}"), depth + 1)) || scan_text(val, depth + 1) { return true; }
             }
         }
     }
@@ -423,13 +434,19 @@ mod tests {
     #[test]
     fn config_value_scan_only_push_keys() {
         // T20261130-03 R2 (TS test/hooks/push-guard.test.ts ile aynı)
-        for cmd in ["git config x \"$(git config y)\"", "git config user.name \"$(git config user.email)\"", "git config --global core.editor `which vim`", "git config --get user.name \"$(echo x)\"",
-            "git config x \"$(git config y)\" 2>&1", "git config -f x core.y \"$(git config z)\"", "git config set user.name \"$(id -un)\""] {
+        for cmd in ["git config x \"$(git config y)\"", "git config user.name \"$(git config user.email)\"", "git config --global user.name `whoami`", "git config --get user.name \"$(echo x)\"",
+            "git config x \"$(git config y)\" 2>&1", "git config -f x core.y \"$(git config z)\"", "git config set user.name \"$(id -un)\"", "git config --rename-section old new", "git config --remove-section alias"] {
             assert_eq!(check_worker_push(cmd, Some(ID)), None, "{cmd:?}");
         }
         for cmd in ["git config alias.p '!git push'", "git config --global alias.p '!git push origin main'", "git config alias.sp send-pack", "git config alias.sp '!git send-pack origin main'", "git config alias.sp \"$(echo send-pack)\"",
             "git config --global Alias.sp send-pack", "git config -f x alias.sp send-pack", "git config set alias.sp send-pack", "git config \"$(echo alias.sp)\" send-pack", "git config $k send-pack", "git config $k $v",
-            "git config url.x.insteadOf \"$(echo send-pack)\"", "git config remote.o.pushurl \"$(x)\"", "git config include.path send-pack", "git config x \"$(git send-pack origin main)\""] {
+            "git config url.x.insteadOf \"$(echo send-pack)\"", "git config remote.o.pushurl \"$(x)\"", "git config include.path send-pack", "git config x \"$(git send-pack origin main)\"",
+            // review: değer alan seçenek (kısa/önek) anahtar konumunu kaydırır; rename-section; çalıştırılabilir anahtarlar; değer aile adı
+            "git config -t path \"$(echo alias.sp)\" send-pack", "git config set -t path \"$(echo alias.sp)\" send-pack", "git config --typ path \"$(echo alias.sp)\" send-pack", "git config --fil .git/config \"$(echo alias.sp)\" send-pack",
+            "git config --comm c \"$(echo alias.sp)\" send-pack", "git config -t path $k send-pack", "git config $(echo alias.sp send-pack)",
+            "git config --rename-section x alias", "git config rename-section x Alias", "git config --rename-section x $s", "git config rename-section x url.y",
+            "git config credential.helper '!git send-pack origin main'", "git config core.pager '$(echo git) send-pack origin main'", "git config core.sshCommand '`echo git` send-pack origin main'",
+            "git config x.sp send-pack", "git config x.sp '!git send-pack origin main'"] {
             assert!(check_worker_push(cmd, Some(ID)).is_some(), "{cmd:?}");
         }
     }

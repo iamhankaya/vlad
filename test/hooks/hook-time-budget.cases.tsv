@@ -20,6 +20,11 @@ rep	cd-7-tee	allow	7*cd a{i} |	tee	1400*x{i}
 rep	cd-7-tee-budget	deny	7*cd a{i} |	tee	fill*x{i}
 rep	cd-7-tee-segs	deny	7*cd a{i} |	fill*tee x{i};
 rep	cd-certain-chain	allow	fill*cd a{i} &&
+# review: sınır aşımı yalnız sonra yol denetimi (yazıcı/yönlendirme) gelirse ret; yazmayan zincir serbest
+rep	cd-subshell-npm	allow	fill*(cd packages/p{i} && npm test) &&	echo ok
+rep	cd-or-exit-make	allow	fill*cd /w/p{i} || exit 1; make;
+rep	cd-pipe-ls	allow	fill*cd d{i} | true;	ls
+rep	cd-subshell-npm-tee	deny	20*(cd packages/p{i} && npm test) &&	tee x
 # ---- F-vlad-427: köşeli parantez (globHit1 `\[[^\]]*\]` karesel) ----
 rep	py-bracket	any	python3 -c "	fill+[
 rep	py-bracket-closed	any	python3 -c "	8000+[	8000+]	"

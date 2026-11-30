@@ -107,6 +107,11 @@ const T03 = [
   cdChain(7) + " tee x settings.json", cdChain(8) + " tee x", cdChain(400) + " tee x0 x1; git push --force origin main", cdChain(20, () => "cd /tmp/a | cd /tmp/b |") + " tee x",
   cdChain(7) + " tee " + cdChain(1400, (i) => `x${i}`), cdChain(7) + " tee " + cdChain(1800, (i) => `x${i}`),
   'python3 -c "' + "[".repeat(16000), 'python3 -c "' + "[a".repeat(8000), "tee " + "[".repeat(16000), "tee mo[[[[de.json", "tee mo[[d]e.json", `python3 -c "open('${"[".repeat(500)}mode.json','w')"`,
+  // review turu: değer alan -t/önek seçenekler, rename-section, çalıştırılabilir anahtarlar, yazmayan uzun cd zinciri
+  `git config -t path "$(echo alias.sp)" send-pack`, `git config --typ path "$(echo alias.sp)" send-pack`, `git config --fil .git/config "$(echo alias.sp)" send-pack`, "git config $(echo alias.sp send-pack)",
+  "git config --rename-section x alias", "git config --ren x Url.y", "git config --rename-section old new", "git config --remove-section alias", "git config x.sp send-pack", `git config x.sp "$(echo send-pack)"`,
+  "git config credential.helper '!git send-pack origin main'", "git config core.pager '$(echo git) send-pack origin main'", "git config --global user.name `whoami`",
+  cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " echo ok", cdChain(20, (i) => `(cd p${i} && npm test) &&`) + " tee x", cdChain(20, (i) => `cd /w/p${i} || exit 1; make;`),
 ];
 const pushCmds = [
   `git push origin vlad/${OWN}`, `git push -u origin vlad/${OWN}`, `git push --set-upstream origin vlad/${OWN} 2>&1`, `cd ${WT} && git push origin vlad/${OWN}`,

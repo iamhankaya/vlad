@@ -414,7 +414,8 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     if (inner && depth < 3) { const r = checkBash(inner, kbDir, ctx0, depth + 1); if (r) return r; }
   }
   cmd = altLoose(cmd);
-  let cwdUnknown = false;
+  let cwdUnknown = false, cdOverflow = false; // cdOverflow: aday sınırı aşıldı; ilk yol denetiminde ret (yapışkan)
+  const guardCost = (): string | null => (cdOverflow ? `${WHY} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok ${MAX_CWD_CANDIDATES - 1})` : overBudget());
   let ctxs: GuardCtx[] = [ctx0]; // olası cwd'ler: `cd` kesin kapsamdaysa değiştirir, alt kabuk/boru/arka plan/`||` ise eskisi de kalır (fail-closed)
   if (secretHit(cmd)) return `${WHY} (anahtar: gizli mod anahtarına dokunulamaz)`; // okuma bağlamı dahil: anahtarı sızdırmak da yetki sayılır
   // Windows: segments() ters eğik çizgiyi kabuk kaçışı sayıp siler (C:\Users → C:Users); sürücü harfli joker yolları kaçmasın diye ham sözcükler de denetlenir (yalnız daha sıkı)
@@ -452,7 +453,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     for (const t of tools ? [...toks, ...scan.split(/\s+/).filter((x) => x.includes("{") && !rs?.drop.has(x)), ...redirectTargets] : redirectTargets) {
       let hit: string | null = null;
       for (const ctx of ctxs) { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
-        const ob = overBudget(); if (ob) return ob;
+        const ob = guardCost(); if (ob) return ob;
         hit = protectedPath(t, kbDir, ctx, true) ?? (kbUnder(t) ? "kb" : null) ?? (tools && (destroy || copyish) && (dests === null || dests.some((w) => w === t || w.includes(t))) ? dirProtected(t, kbDir, ctx, destroy) : null) ?? (interp && rs === null ? dirProtected(t, kbDir, ctx, false) : null); // yazıcı yorumlayıcıda korunan dizinin kendisi (`shutil.rmtree('~/.claude')`, `rm_rf`)
         if (hit) break;
       }
@@ -465,7 +466,7 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
     if (tools && cinfo) { // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı uygulanmaz)
       // kaynak korunan dizinin kendisi değilse (sahte `.claude`) aday "herhangi bir `.claude`" kuralıyla da denetlenir (B1)
       for (const { c: cand, s: src } of cinfo.synth) for (const ctx of ctxs) {
-        const ob = overBudget(); if (ob) return ob;
+        const ob = guardCost(); if (ob) return ob;
         const content = src === CONTENT_SRC, srcProt = !content && dirProtected(src, kbDir, ctx, false, false) !== null;
         let h = dirProtected(cand, kbDir, ctx, content, !content && !srcProt);
         if (!h && srcProt && fold(basename(cand)).toLowerCase() === ".claude") { // gerçek `.claude` çalışma dizinine/atasına kopyalanırsa orada `.claude/settings.json` oluşur (N2)
@@ -484,8 +485,9 @@ function checkBash(cmd: string, kbDir: string | null, ctx0: GuardCtx, depth: num
       if (next !== null) {
         const certain = (post === ";" || post === "\n" || post === "&&") && !"(`|".includes(pre || " ") && !seg.includes(")");
         const nc = { ...ctxs[ctxs.length - 1]!, cwd: next };
-        ctxs = certain ? [nc] : [...ctxs.filter((x) => x.cwd !== next), nc]; // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
-        if (ctxs.length > MAX_CWD_CANDIDATES) return `${WHY} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok ${MAX_CWD_CANDIDATES - 1})`; // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret
+        const nx = certain ? [nc] : [...ctxs.filter((x) => x.cwd !== next), nc]; // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
+        // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret — ama yalnız sonra bir yol denetimi (yazıcı belirteç/yönlendirme) gelirse (review: `(cd pN && npm test) && …` × 8)
+        if (nx.length > MAX_CWD_CANDIDATES) cdOverflow = true; else ctxs = nx;
       }
     }
   }

@@ -138,6 +138,9 @@ pub struct Guard<'a> {
 }
 /// F-vlad-426: tek çağrıda en çok (belirteç × aday cwd) yol denetimi (TS `PATH_CHECK_BUDGET`); aşılırsa ret (zaman aşımı fail-open yerine).
 const PATH_CHECK_BUDGET: u32 = 12_000;
+fn overflow_why() -> String {
+    format!("{} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok {})", WHY, MAX_CWD_CANDIDATES - 1)
+}
 fn budget_why() -> String {
     format!("{} (komut çok karmaşık: yol denetimi bütçesi {} aşıldı)", WHY, PATH_CHECK_BUDGET)
 }
@@ -347,6 +350,7 @@ impl<'a> Guard<'a> {
         let cmd_owned = alt_loose(cmd); // F-vlad-411: zsh `(a|b)` → `*`
         let cmd = cmd_owned.as_str();
         let mut cwd_unknown = false;
+        let mut cd_overflow = false; // aday sınırı aşıldı; ilk yol denetiminde ret (yapışkan)
         if self.secret_hit(cmd)? {
             return Ok(Some(format!("{} (anahtar: gizli mod anahtarına dokunulamaz)", WHY)));
         }
@@ -421,6 +425,9 @@ impl<'a> Guard<'a> {
             for t in list {
                 let mut hit = None;
                 for cand in &cands { // segmentin kendi yönlendirmeleri cd'den ÖNCEKİ cwd'ye göre (kabuk yönlendirmeyi cd'den önce açar)
+                    if cd_overflow {
+                        return Ok(Some(overflow_why()));
+                    }
                     if self.over_budget() {
                         return Ok(Some(budget_why()));
                     }
@@ -457,6 +464,9 @@ impl<'a> Guard<'a> {
                 // kaynak taban adı hedefin altında oluşur: `cp -R fake/.claude ~/` → `~/.claude` (yalnız korunan dizinin kendisi; "herhangi bir .claude" kuralı yok)
                 for (cand, src) in &ci.1 {
                     for c in &cands {
+                        if cd_overflow {
+                            return Ok(Some(overflow_why()));
+                        }
                         if self.over_budget() {
                             return Ok(Some(budget_why()));
                         }
@@ -497,15 +507,18 @@ impl<'a> Guard<'a> {
                 };
                 if let Some(n) = next {
                     let certain = (post == ";" || post == "\n" || post == "&&") && !(pre == "(" || pre == "`" || pre == "|") && !seg.contains(')');
-                    if certain {
-                        cands = vec![Some(n)];
+                    let nx = if certain {
+                        vec![Some(n)]
                     } else {
-                        cands.retain(|c| c.as_deref() != Some(n.as_str())); // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
-                        cands.push(Some(n));
-                    }
-                    if cands.len() > MAX_CWD_CANDIDATES {
-                        // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret
-                        return Ok(Some(format!("{} (çok sayıda olası çalışma dizini: kesin olmayan cd en çok {})", WHY, MAX_CWD_CANDIDATES - 1)));
+                        let mut v: Vec<Option<String>> = cands.iter().filter(|c| c.as_deref() != Some(n.as_str())).cloned().collect(); // aynı dizin tekrarı aday eklemez (son = geçerli cwd)
+                        v.push(Some(n));
+                        v
+                    };
+                    // F-vlad-426: aday × belirteç zaman aşımı (fail-open) yerine ret — yalnız sonra bir yol denetimi gelirse (TS cdOverflow)
+                    if nx.len() > MAX_CWD_CANDIDATES {
+                        cd_overflow = true;
+                    } else {
+                        cands = nx;
                     }
                 }
             }
