@@ -15,16 +15,18 @@ const ANY_BREAK = /\r\n|[\r\n\x85\p{Zl}\p{Zp}]/gu;
 const JUNK = /(?![\n\u{200d}])[\p{Cc}\p{Cf}\p{Cs}]/gu;
 const clean = (s: string): string => s.replace(/\t/g, " ").replace(JUNK, "");
 const length = (s: string): number => [...s].length;
+/** Ekranda hiçbir şey göstermeyen metin (boşluk, görmezden gelinebilir kod noktaları, boş Braille) boş sayılır. */
+const blank = (s: string): boolean => !s.replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}\u{2800}]/gu, "");
 
 export interface NoticeInput { message: string; title?: string; priority?: string; tags?: readonly string[] }
 
 export function buildNotice(i: NoticeInput): Notice {
   const message = clean(i.message.replace(ANY_BREAK, "\n")).trim();
-  if (!message) throw new Error("mesaj boş olamaz");
+  if (blank(message)) throw new Error("mesaj boş olamaz");
   if (length(message) > NOTICE_LIMITS.message) throw new Error(`mesaj en çok ${NOTICE_LIMITS.message} karakter`);
   if (i.title !== undefined && LINE_BREAK.test(i.title)) throw new Error("başlıkta satır sonu (CR/LF) olamaz");
   const title = i.title === undefined ? "VLAD" : clean(i.title).trim();
-  if (!title) throw new Error("başlık boş olamaz");
+  if (blank(title)) throw new Error("başlık boş olamaz");
   if (length(title) > NOTICE_LIMITS.title) throw new Error(`başlık en çok ${NOTICE_LIMITS.title} karakter`);
   if (i.priority !== undefined && !PRIORITY_RE.test(i.priority)) throw new Error("öncelik 1-5 arası tamsayı olmalı");
   const tags = i.tags ?? [];

@@ -92,7 +92,9 @@ describe("vlad notify: geçersiz girdi (hiç istek atılmaz)", () => {
   const cases: [string, string[], RegExp][] = [
     ["boş mesaj", [""], /mesaj boş/],
     ["yalnız boşluk/kontrol", [" \u{0}\r\n "], /mesaj boş/],
-    ["uzun mesaj", ["a".repeat(1001)], /mesaj en çok 1000/],
+    ["yalnız görünmez karakter", ["\u{200D}\u{3164}\u{FE0F}\u{2800}"], /mesaj boş/],
+    ["görünmez başlık", ["x", "--title", "\u{3164}\u{200D}"], /başlık boş/],
+    ["uzun mesaj",["a".repeat(1001)], /mesaj en çok 1000/],
     ["uzun başlık", ["x", "--title", "t".repeat(121)], /başlık en çok 120/],
     ["boş başlık", ["x", "--title", " "], /başlık boş/],
     ["başlıkta LF", ["x", "--title", "a\nb"], /başlıkta satır sonu/],
