@@ -11,11 +11,11 @@ export type NotifyCliDeps = Partial<SendDeps>;
 export function registerNotify(program: Command, k: Kit, deps: NotifyCliDeps = {}): void {
   const { def, out } = k;
   def(program, "notify <mesaj>", "Telefona eylemsiz haber gönderir (approver'ın ntfy kanalı)", async (message: string, o: Opts) => {
-    const notice = buildNotice({ message, title: o.title as string | undefined, priority: o.priority as string | undefined, tags: o.tag as string[] });
+    const notice = buildNotice({ message, title: o.title as string | undefined, priority: o.priority as string | undefined, tags: o.tag as string[] | undefined });
     await sendNotice(notice, { ...deps, channel: deps.channel ?? (() => createStore(approverDir()).readChannel()) });
     out(o, { sent: true }, "gönderildi");
   })
     .option("--title <başlık>", "bildirim başlığı (varsayılan: VLAD)")
     .option("--priority <1-5>", "ntfy önceliği (varsayılan: 3)")
-    .option("--tag <ad>", "ntfy etiketi, tekrarlanabilir (en çok 5; varsayılan: robot)", (v: string, acc: string[]) => [...acc, v], [] as string[]);
+    .option("--tag <ad>", "ntfy etiketi, tekrarlanabilir (en çok 5; varsayılan: robot)", (v: string, acc: string[] | undefined) => [...(acc ?? []), v]);
 }
