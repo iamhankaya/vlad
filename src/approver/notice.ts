@@ -18,6 +18,15 @@ const length = (s: string): number => [...s].length;
 /** Ekranda hiçbir şey göstermeyen metin (boşluk, görmezden gelinebilir kod noktaları, boş Braille) boş sayılır. */
 const blank = (s: string): boolean => !s.replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}\u{2800}]/gu, "");
 
+/**
+ * Approver'ın kendi başlıkları (`renderNotification`: "VLAD onay: …", `publishResult`: "VLAD sonuc: …") taklit edilemez.
+ * Karşılaştırma NFKC + görünmezler atılmış + tek boşluk + küçük harf üzerinde; başka alfabeden benzer harfler kapsam dışı.
+ */
+const RESERVED_TITLE = /^vlad (onay|sonu[cç])/;
+const reserved = (title: string): boolean => RESERVED_TITLE.test(
+  title.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/\p{White_Space}+/gu, " ").trim().toLowerCase(),
+);
+
 export interface NoticeInput { message: string; title?: string; priority?: string; tags?: readonly string[] }
 
 export function buildNotice(i: NoticeInput): Notice {
@@ -28,7 +37,8 @@ export function buildNotice(i: NoticeInput): Notice {
   const title = i.title === undefined ? "VLAD" : clean(i.title).trim();
   if (blank(title)) throw new Error("başlık boş olamaz");
   if (length(title) > NOTICE_LIMITS.title) throw new Error(`başlık en çok ${NOTICE_LIMITS.title} karakter`);
-  if (i.priority !== undefined && !PRIORITY_RE.test(i.priority)) throw new Error("öncelik 1-5 arası tamsayı olmalı");
+  if (reserved(title)) throw new Error("ayrılmış başlık: 'VLAD onay' ve 'VLAD sonuç' ile başlayamaz");
+  if (i.priority !== undefined &&!PRIORITY_RE.test(i.priority)) throw new Error("öncelik 1-5 arası tamsayı olmalı");
   const tags = i.tags ?? [];
   if (tags.length > NOTICE_LIMITS.tags) throw new Error(`en çok ${NOTICE_LIMITS.tags} etiket`);
   if (!tags.every((t) => TAG_RE.test(t))) throw new Error("etiket [a-z0-9_-], 1-32 karakter olmalı");

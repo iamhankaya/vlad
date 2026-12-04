@@ -122,6 +122,47 @@ describe("vlad notify: geçersiz girdi (hiç istek atılmaz)", () => {
   });
 });
 
+describe("vlad notify: çalışan oturumu reddedilir (hiç istek atılmaz)", () => {
+  const refused = async () => {
+    const sent: Sent[] = [];
+    const r = await run(["x", "--json"], sent);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.err).error).toBe("çalışan oturumu telefon haberi gönderemez (vlad notify yalnız VLAD/ana oturum)");
+    expect(r.out).toBe("");
+    expect(sent).toEqual([]);
+    noSecrets(r);
+  };
+  it("VLAD_TASK_ID tanımlı süreç", async () => {
+    const saved = process.env.VLAD_TASK_ID; process.env.VLAD_TASK_ID = "T20261205-99";
+    try { await refused(); } finally { if (saved === undefined) delete process.env.VLAD_TASK_ID; else process.env.VLAD_TASK_ID = saved; }
+  });
+  it("VLAD_TASK_ID silinse de çalışan worktree dizininden", async () => {
+    const wt = join(root, "repo-wt", "T20261205-99");
+    mkdirSync(wt, { recursive: true });
+    process.chdir(wt);
+    await refused();
+  });
+});
+
+describe("vlad notify: ayrılmış başlıklar (onay/sonuç bildirimi taklidi)", () => {
+  it.each([
+    "VLAD onay", "VLAD onay: task set", "vlad ONAY", "VLAD sonuc: done", "VLAD sonuç", "vlad SONUÇ: done", "  VLAD sonuc", "VLAD  onay",
+    "VLAD\tonay", "VLAD\u{A0}onay", "VL\u{200B}AD onay", "VLAD on\u{200D}ay", "\u{FF36}\u{FF2C}\u{FF21}\u{FF24} onay", "VLAD sonuc\u{327}",
+  ])("%j reddedilir", async (title) => {
+    const sent: Sent[] = [];
+    const r = await run(["x", "--title", title, "--json"], sent);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.err).error).toBe("ayrılmış başlık: 'VLAD onay' ve 'VLAD sonuç' ile başlayamaz");
+    expect(sent).toEqual([]);
+  });
+  it.each(["VLAD", "VLAD render bitti", "Render: VLAD onay bekliyor", "onay"])("%j serbest", async (title) => {
+    const sent: Sent[] = [];
+    const r = await run(["x", "--title", title], sent);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(sent[0]!.body.title).toBe(title);
+  });
+});
+
 describe("vlad notify: kanal", () => {
   const unconfigured = async (deps: NotifyCliDeps = {}) => {
     const sent: Sent[] = [];
