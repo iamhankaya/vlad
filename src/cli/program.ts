@@ -22,6 +22,7 @@ import { registerInstall } from "./groups/install.js";
 import { registerSetup } from "./groups/setup.js";
 import { registerApprover } from "./groups/approver.js";
 import { registerMonitor } from "./groups/monitor.js";
+import { registerNotify } from "./groups/notify.js";
 import { registerWorktree } from "./groups/worktree.js";
 import { registerHistory } from "./groups/history.js";
 import { registerMemwatch } from "./groups/memwatch.js";
@@ -55,6 +56,7 @@ export function buildProgram(ctx: CliCtx): Command {
   registerSetup(program, kit);
   registerApprover(program, kit);
   registerMonitor(program, kit);
+  registerNotify(program, kit);
   registerWorktree(program, kit);
   registerHistory(program, kit);
   registerMemwatch(program, kit);

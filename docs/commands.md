@@ -99,6 +99,10 @@ Bayrakların tamamı için `vlad <komut> --help`. Her satırın sonunda manifest
 - `vlad monitor install` — `monitor install`: 5 dakikada bir `vlad monitor pull` çalıştıran launchd servisini (`com.vlad.monitor`) ve haftalık (pazartesi 09:00) `vlad monitor capacity` işini (`com.vlad.monitor-capacity`) kurar; ortamda sır yok, belirteç Keychain'den okunur. Terminalde, mod yetkisiyle; çalışan reddedilir; yalnız macOS. `vlad install` monitor yapılandırması varsa bunu da kurar. _(işçide reddedilir; konsolda yok; --json)_
 - `vlad monitor uninstall` — `monitor uninstall`: monitor launchd servisini durdurur ve plist'ini siler (`~/.vlad-monitor/` durum dosyasına dokunmaz). Terminalde, mod yetkisiyle. _(işçide reddedilir; konsolda yok; --json)_
 
+## notify
+
+- `vlad notify` — `notify <mesaj> [--title <başlık>] [--priority 1-5] [--tag <ad>]... [--json]`: telefona eylemsiz (onay düğmesiz) bir haber gönderir; kanal approver'ın `channel.json` ayarıdır (monitor bildirimleriyle aynı hat, `vlad approver install` gerekir). Mesaj boş olamaz, en çok 1000 karakter; başlık en çok 120 (varsayılan `VLAD`, satır sonu reddedilir); etiket `[a-z0-9_-]{1,32}`, en çok 5 (varsayılan `robot`); öncelik varsayılanı 3; kontrol/yön değiştirme karakterleri temizlenir. Başarı: `gönderildi` / `{"sent": true}`. Kanal yoksa `bildirim kanalı yapılandırılmamış`; HTTP/ağ hatası ya da 10 sn zaman aşımı genel mesajla; hepsi çıkış 1. Konu, sunucu ve kanal dosyası hiçbir çıktıya yazılmaz. Mesaj ntfy'ye düz gider, sır geçirmeyin. kb'ye dokunmaz. Konsolda yok, telefon onayıyla istenemez. _(işçide reddedilir; konsolda yok; --json)_
+
 ## top
 
 - `vlad top` — `top [--json] [--once] [--interval <sn>]`: bellek bekçisi (`dist/bin/memwatch top`, Rust) ile canlı tablo (2 sn): her `vlad-<görev>` tmux oturumunun süreç ağacı footprint toplamı (claude + cargo/rustc/node/docker CLI) ve en büyük alt süreci, ana `vlad` oturumu, colima/Virtualization VM, Terminal; sistem boş % (`memory_pressure` ile aynı kaynak), baskı, swap. `--json` tek atımlık çıktı. İkili yoksa `npm run build:native -- memwatch` ile derlenir. Salt okuma; çalışanda da çalışır. _(yerel; konsolda yok; --json)_

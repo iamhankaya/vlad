@@ -14,6 +14,8 @@ Tespit (ucuz, salt okuma): `dist/cli.js` yoksa ya da `node dist/cli.js setup --c
 
 Tamamı: `docs/commands.md` (her komutun davranış notları ve işçi/konsol politikası; `src/commands/manifest.ts` + `docs-data.ts`'ten üretilir: `npm run build && npm run docs:commands`; yeni komut ekleyen görev `docs-data.ts`'e açıklamayı da ekler, test eksiği yakalar) ve `vlad <komut> --help`. Kısa kurallar: `--file`/`--body-file` içeriği geçici dosyadan ya da `-` ile stdin'den verilir; `task set <id> cancelled` için `--reason` zorunlu; `finding set` çoklu ID'de hepsi-ya-hiç, `wontfix`'te `--reason` zorunlu; `status --no-mark` yan etkisizdir. En sık kullanılanlar: `vlad status [--summary]`, `vlad task list --json --fields id,state,title --limit 20`, `vlad task new|launch|set|log|ask|report`, `vlad project status <slug>`, `vlad decision add|list|set`, `vlad finding add|list|set`, `vlad kb search|get|commit --push`, `vlad kb lint`, `vlad digest pending`, `vlad mode night|watch|off`.
 
+VLAD kullanıcıya telefon haberi için `vlad notify` kullanır (uzun iş bitti, önizleme hazır); mesaja sır yazılmaz.
+
 ## kb bakımı (arşiv)
 
 - **Kararlar proje başına:** `vlad decision add` `kb/decisions/<proje>.md`'ye yazar (proje slug'ı olmayan/genel kararlar `_genel.md`) ve `D-<proje>-NNN` kimliği + `Durum: geçerli` ekler. Kimliksiz eski bloklar için `vlad decision migrate [--dry-run]` (merge sonrası VLAD çalıştırır; metin silinmez, idempotent; sonra bilinen geçersiz kararlar `decision set` ile işaretlenir). Eski tek dosyalı günlük (`decisions.md`) varsa `vlad kb maintain` onu bölüp siler (sıra ve metin korunur; idempotent).

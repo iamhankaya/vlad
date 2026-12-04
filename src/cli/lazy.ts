@@ -35,6 +35,7 @@ export const GROUP_OF: Record<string, () => Promise<Register>> = {
   setup: async () => (await import("./groups/setup.js")).registerSetup,
   approver: async () => (await import("./groups/approver.js")).registerApprover,
   monitor: async () => (await import("./groups/monitor.js")).registerMonitor,
+  notify: async () => (await import("./groups/notify.js")).registerNotify,
   worktree: async () => (await import("./groups/worktree.js")).registerWorktree,
   history: async () => (await import("./groups/history.js")).registerHistory,
   top: async () => (await import("./groups/memwatch.js")).registerMemwatch,
