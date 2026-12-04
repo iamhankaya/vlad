@@ -231,6 +231,13 @@
         "hunter uninstall --help",
         "hunter status --help"
       ]
+    },
+    {
+      "id": "T20261205-01",
+      "keys": [
+        "(root) --help",
+        "notify --help"
+      ]
     }
   ]
 }
