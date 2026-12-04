@@ -83,6 +83,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   c(["monitor", "notices", "done"], { console: { kind: "write" } }),
   c(["monitor", "install"], { console: none("servis kurulumu yalnız kullanıcının terminalinde (TTY + mod yetkisi); uzaktan konsola verilmez") }),
   c(["monitor", "uninstall"], { console: none("servis kurulumu yalnız kullanıcının terminalinde (TTY + mod yetkisi); uzaktan konsola verilmez") }),
+  c(["notify"], { console: none("onay istekleriyle aynı ntfy konusuna serbest metin gönderir; uzaktan konsola ve telefon onayına açılmadı") }),
   c(["top"], { worker: LOCAL, console: none("canlı terminal tablosu yerel makinenin belleğini gösterir; konsol kataloğunda yok") }),
   c(["memwatch", "status"], { worker: LOCAL, console: { kind: "read" } }),
   c(["memwatch", "install"], { console: none("servis kurulumu yalnız kullanıcının terminalinde ya da telefon onayıyla (TTY/VMT2 + mod yetkisi); uzaktan konsola verilmez") }),

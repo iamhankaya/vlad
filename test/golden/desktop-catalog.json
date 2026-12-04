@@ -694,6 +694,16 @@
   },
   {
    "path": [
+    "notify"
+   ],
+   "json": true,
+   "console": {
+    "kind": "none",
+    "reason": "onay istekleriyle aynı ntfy konusuna serbest metin gönderir; uzaktan konsola ve telefon onayına açılmadı"
+   }
+  },
+  {
+   "path": [
     "top"
    ],
    "json": true,

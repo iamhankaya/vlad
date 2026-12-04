@@ -85,6 +85,7 @@ const BRAIN_ONLY = new Set([
   "memwatch install", "memwatch uninstall", "hunter install", "hunter uninstall",
   "history search", "history show",
   "audit setup",
+  "vlad notify",
   "inbox done", "pending add", "pending done", "decision add", "decision set", "decision migrate", "journal append",
   "kb commit", "kb maintain", "kb lint", "session register", "machine scripts", "machine run", "worktree prune",
 ]);

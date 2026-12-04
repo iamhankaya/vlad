@@ -7,6 +7,9 @@ import type { ChannelConfig, PendingRecord, ResultRecord } from "./types.js";
  */
 export interface WatchHandlers { onBody(body: string): void; onReady?(): void; onState?(s: "connecting" | "ready" | "retry" | "closed"): void }
 
+export type NoticePriority = 1 | 2 | 3 | 4 | 5;
+export interface Notice { title: string; message: string; priority?: NoticePriority; tags?: string[] }
+
 export interface ApproverChannel {
   /** Gizli istek konusuna (`vlad-q-…`) bildirim; eylem düğmeleri yanıt konusuna `d1.<id>.<tag>` / `a1.<id>.<tag>` POST eder. */
   publishRequest(p: PendingRecord, tags: { approve: string; deny: string }): Promise<void>;
@@ -54,9 +57,9 @@ export class NtfyChannel implements ApproverChannel {
     });
   }
 
-  /** Eylemsiz kısa bildirim (monitor alarm/kapasite haberi); onay kanalı arayüzüne eklenmez. Hata fırlatır; çağıran en iyi çabayla yutar. */
-  async publishNotice(n: { title: string; message: string }): Promise<void> {
-    await this.post({ topic: this.cfg.requestTopic, title: n.title, message: n.message, priority: 3, tags: ["robot"] }, NOTICE_TIMEOUT_MS);
+  /** Eylemsiz kısa bildirim (monitor alarm/kapasite haberi, `vlad notify`); onay kanalı arayüzüne eklenmez. Hata fırlatır; monitor en iyi çabayla yutar. */
+  async publishNotice(n: Notice, o: { timeoutMs?: number } = {}): Promise<void> {
+    await this.post({ topic: this.cfg.requestTopic, title: n.title, message: n.message, priority: n.priority ?? 3, tags: n.tags ?? ["robot"] }, o.timeoutMs ?? NOTICE_TIMEOUT_MS);
   }
 
   async watchResponse(topic: string, sinceUnix: number, h: WatchHandlers, signal: AbortSignal): Promise<void> {

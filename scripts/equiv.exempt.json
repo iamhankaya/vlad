@@ -46,6 +46,7 @@
     "history search": "yeni komut (T20261127-21, hunter sarmalayıcısı): tabanda yok, dış ikiliye bağlı; davranış test/history/",
     "history show": "yeni komut (T20261127-21, hunter sarmalayıcısı): tabanda yok, dış ikiliye bağlı; davranış test/history/",
     "vlad top": "yeni komut (T20261128-06, bellek bekçisi): tabanda yok, dış ikiliye (dist/bin/memwatch) bağlı; davranış test/memwatch/",
+    "vlad notify": "yeni komut (T20261205-01, telefon haberi): tabanda yok, dış ağa bağlı; davranış test/approver/notify-cli.test.ts",
     "memwatch status": "yeni komut (T20261128-06, bellek bekçisi): tabanda yok; davranış test/memwatch/",
     "memwatch install": "yeni komut (T20261128-06, bellek bekçisi): tabanda yok; davranış test/memwatch/",
     "memwatch uninstall": "yeni komut (T20261128-06, bellek bekçisi): tabanda yok; davranış test/memwatch/",
